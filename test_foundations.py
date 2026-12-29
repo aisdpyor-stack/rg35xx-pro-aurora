@@ -221,7 +221,10 @@ def verify(u):
         assert json.loads(src.read_text())['recent']==([1] if rc else [2,1])
     assert session.launch(['./missing-executable'],'.',src,3)==42
     assert json.loads(src.read_text())['recent']==[2,1]
-    with patch.object(console,'_effect',return_value=True) as effect:
+    with patch.object(console,'audible',return_value=False),patch.object(console,'_effect') as muted:
+        console.click();console.finish_click()
+        muted.assert_not_called()
+    with patch.object(console,'audible',return_value=True),patch.object(console,'_effect',return_value=True) as effect:
         console.click();console.finish_click()
         effect.assert_called_once()
         assert not console.click.job.busy

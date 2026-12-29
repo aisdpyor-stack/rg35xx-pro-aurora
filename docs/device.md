@@ -4,7 +4,7 @@
 
 先核对设备的 /mnt/vendor/oem/board.ini 和 version.ini。当前 [dmenu.bin](../Aurora/dmenu.bin) 是可阅读的 Bash 包装脚本，目标值为 RG35xxPRO 和 20251206。它依赖原厂已经存在并能执行的 /mnt/vendor/bin/dmenu.bin 和 /mnt/mod/ctrl/RA_launch.sh。保留这些文件。安装者需要在自己的系统上核对启动链、可用空间、备份和回退方式。
 
-1. 在电脑构建后，设备使用 Aurora/mustard.so 与 Aurora 目录内的 Python 模块。启动脚本预期应用位于 /mnt/mmc/Aurora，Python、Pillow、PySDL2、SDL2、系统字体、手柄和原厂启动器均需可用。无线设置依赖 NetworkManager 和 Python D-Bus。
+1. 在电脑构建后，设备使用 Aurora/mustard.so、Aurora/runtime.so 与 Aurora 目录内的 Python 模块。启动脚本预期应用位于 /mnt/mmc/Aurora，Python、Pillow、PySDL2、SDL2、系统字体、手柄和原厂启动器均需可用。游戏会话依赖 systemd-run、pgrep、amixer 和原厂控制器，详见[系统键与退出管理](session.md)。无线设置依赖 NetworkManager 和 Python D-Bus。
 2. 准备自己的 db.json 与 art 目录。将应用放入独立目录，事先备份同名文件。示例文件的游戏路径和核心名称都是虚构的。
 3. 在相符的设备上，进入应用目录执行 `python3 -B ui.py --check` 检查路径与启动器。检查本身不会启动游戏，也不保证核心兼容。只加载自己信任的目录文件、字体和启动脚本，特别是 PORTS 条目会执行脚本。
 4. [Aurora.sh](../Aurora/Aurora.sh) 展示运行环境。[dmenu.bin](../Aurora/dmenu.bin) 展示如何在原桌面释放显示设备后启动前端，并在游戏退出后重进。不要把它覆盖到原厂可执行文件上，也不要在两个前端同时占用屏幕时启动。

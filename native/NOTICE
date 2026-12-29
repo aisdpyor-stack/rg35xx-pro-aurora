@@ -54,3 +54,8 @@ runtime binding. See jpeg_port in port.py. The separate jpeg-headers.zip
 contains stock libjpeg-turbo8-dev 2.1.2-0ubuntu1 headers with their original
 notices and Ubuntu copyright file. This software is based in part on the
 work of the Independent JPEG Group. No codec binaries are redistributed.
+
+2026-12-29 session runtime. Unmodified module/{muaudio,mubattery,muhotkey}.c
+from the same pinned GPL-3.0-only tree. native/port.py selects routines and
+marks changes for the stock firmware. native/runtime.c binds the H700 inputs,
+jack and low-battery transitions without running a second muOS daemon.

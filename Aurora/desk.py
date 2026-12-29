@@ -58,7 +58,7 @@ class Desk:
         if os.name=='posix' and Path('/dev/disp').exists():
             try:
                 brightness=display.lcd()
-                self.level=min(range(10),key=lambda j:abs(LIGHT[j]-brightness))
+                self.level=min(range(len(LIGHT)),key=lambda j:abs(LIGHT[j]-brightness))
             except OSError:pass
 
     def choice(self,u,name):
@@ -90,7 +90,7 @@ class Desk:
                 idx=self.choice(u,name)
                 idx,value=option(OPTIONS[name][1],idx)
                 if name=='light':
-                    for n in range(10):rect(406+n*11,y-5,7,11,col if n<=idx else '#588c91',2)
+                    for n in range(len(LIGHT)):rect(406+n*13,y-5,7,11,col if n<=idx else '#588c91',2)
                 if name in ('theme','ra_theme'):
                     colors=([v[1] for v in THEMES] if name=='theme' else ['#cfb0f9','#7cdcff','#37b6cc','#eac776'])
                     rect(496,y-7,15,15,col,7);rect(497,y-6,13,13,colors[idx],6)

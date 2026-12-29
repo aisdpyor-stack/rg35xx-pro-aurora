@@ -173,3 +173,45 @@ def generate(tmp):
         raise ValueError(zip_path)
     with zipfile.ZipFile(zip_path) as z:z.extractall(tmp)
     for dest,args in files.items():(tmp/dest).write_text(render(*args),'utf8')
+
+# H700 session, compiled separately so games need neither SDL nor a renderer.
+def runtime(tmp):
+    hot='module/muhotkey.c'
+    sections=[
+      ('module/muaudio.c',[(72,84),(92,110)],{}),
+      ('module/mubattery.c',[(21,21),(116,133)],{
+          (118,118):'                    && battery_get_capacity() <= threshold;',
+          (132,132):''}),
+      (hot,[(39,39),(164,164),(167,171),(180,181),(461,512),(547,640)],{
+          (462,475):'',(489,489):'',(507,507):'',
+          (567,567):'    menu=raw_key_down(keys,312); used=menu;',
+          (589,589):'',
+          (599,599):'''        if (dropped) {
+            if (ev.type==EV_SYN && ev.code==SYN_REPORT) {
+                dropped=0;
+                raw_volume_resync();
+            }
+            continue;
+        }
+        if (ev.type != EV_KEY) continue;
+        if (ev.time.tv_sec && (int32_t)(mux_input_tick() -
+            (uint32_t)(ev.time.tv_sec*1000ULL + ev.time.tv_usec/1000)) > 300) {
+            raw_vol_up_pressed=raw_vol_down_pressed=menu=used=0;
+            raw_vol_up_next_repeat=raw_vol_down_next_repeat=0;
+            continue;
+        }
+        if (ev.code==312) {
+            if (ev.value==1) {menu=1;used=0;}
+            if (!ev.value) {
+                if (menu && !used && enabled && count<64) commands[count++]=3;
+                menu=used=0;
+            }
+            continue;
+        }''',
+          (621,621):'            if (!*pressed) raw_volume_set(type, 1, pressed, next_repeat);',
+          (633,633):'            if (*next_repeat) *pressed = 1;',
+          (639,639):''})]
+    (tmp/'runtime.inc').write_text(''.join(render(*s) for s in sections),'utf8')
+    (tmp/'repeat.inc').write_text(render(hot,[(865,878)],{}).replace(
+        'global_tick >= raw_vol_up_next_repeat','(int32_t)(global_tick - raw_vol_up_next_repeat) >= 0').replace(
+        'global_tick >= raw_vol_down_next_repeat','(int32_t)(global_tick - raw_vol_down_next_repeat) >= 0'),'utf8')

@@ -47,7 +47,7 @@ static Action actions[BUDGET*2+8];
 
 static void init_input_maps(void) {
     const mux_input_type map[]={mux_input_a,mux_input_b,mux_input_y,mux_input_x,
-        mux_input_l1,mux_input_r1,mux_input_select,mux_input_start,mux_input_select,
+        mux_input_l1,mux_input_r1,mux_input_select,mux_input_start,mux_input_count, // Menu tap/hold is dispatched by muhotkey.
         mux_input_count,mux_input_l2,mux_input_r2};
     for (int i=0;i<32;i++) joy_button_map[i]=i<sizeof(map)/sizeof(*map)?map[i]:mux_input_count;
 }

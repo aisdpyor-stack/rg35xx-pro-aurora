@@ -42,3 +42,6 @@ for file in ('vendor/stb/stb_truetype.h','mux/src/picture.c','mux/src/picture.h'
 extract('wait.inc',('module/mususpend.c',(27,28),(37,42),(88,88),(311,359)))
 extract('linux.inc',('module/mususpend.c',(20,20),(33,35),(101,124),(229,274),(297,309)),
         ('common/storage/file_rename.c',(10,39)),('common/config/var_store.c',(17,17),(323,371)))
+
+for file in ('module/muhotkey.c','module/mubattery.c','module/muaudio.c'):
+    extract(file,(file,))

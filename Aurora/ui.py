@@ -1,6 +1,6 @@
 import os,sys,json,time,subprocess,functools
 from pathlib import Path
-import settings, display, render, console, preferences
+import settings, display, render, console, preferences, hardware, session
 from mustard_core import lib,number,frontend,controls,configure,navigate,flow,Keyboard,key_boxes,edit,spatial,paragraphs
 from jobs import Job
 from pipeline import Catalogue,load_sdl
@@ -22,21 +22,9 @@ def save():
  preferences.save(state,prefs)
 def selected(i):
  g=db[i];return ([g]+g['alt'])[prefs.get('v'+str(i),0)]
-def cmd(g):
- rel=Path(g['p'])
- if rel.is_absolute() or '..' in rel.parts or rel.parts[:1]!=('Roms',):raise ValueError('invalid ROM path')
- path='/mnt/mmc/'+g['p'];core=g['c']
- if g['k']=='NDS':return ['/bin/bash','/mnt/vendor/ctrl/setNDS.sh','run',path]
- if g['k']=='PSP':return ['/mnt/vendor/deep/ppsspp/PPSSPPSDL',path]
- if g['k']=='PORTS':return ['/bin/bash',path]
- return ['/bin/bash','/mnt/mod/ctrl/RA_launch.sh',core,path]
+cmd=session.command
 def check(g):
- assert Path('/mnt/mmc/'+g['p']).is_file(),g['p']
- assert Path(cmd(g)[0]).is_file()
- if g['c'].endswith('.so'):
-  assert Path('/mnt/vendor/deep/retro/cores/'+g['c']).is_file(),g['c']
-  assert Path('/mnt/mod/ctrl/RA_launch.sh').is_file()
- if g['k']=='NDS':assert Path(cmd(g)[1]).is_file()
+ return session.plan(g)
 if '--check' in sys.argv:
  allg=[x for g in rows for x in [g]+g['alt']]
  for g in allg:check(g)
@@ -201,12 +189,16 @@ def snapshot(data):
  level=lib.gauge(pct.encode(),charging.encode(),*fallback)
  return (clock_label(stamp),net,vol,level if level>=0 else None,charging)
 status=snapshot(sample())
+headphones=False
 @functools.lru_cache(32)
 def icon(kind,color):
  im=Image.new('RGBA',(96,96));p=ImageDraw.Draw(im)
  if kind=='bolt':
   points=[(56,5),(21,53),(44,53),(36,90),(78,38),(53,38)]
   p.line(points+[points[0]],bg,12,joint='curve');p.polygon(points,color)
+ elif kind=='phones':
+  p.arc((14,11,82,79),180,360,fill=color,width=9)
+  for x in (14,64):p.rounded_rectangle((x,42,x+18,77),6,fill=color)
  elif kind.startswith('wifi'):
   for r in (24,39):p.arc((48-r,78-r,48+r,78+r),222,318,fill=color,width=9)
   p.arc((-6,24,102,132),222,318,fill=color,width=9)
@@ -236,7 +228,7 @@ def header():
  rect(350,21,1,24,'#406174')
  tx(clock_x+43,33,clock,17 if len(clock)>5 else 19,fg,'m',86)
  online=net=='up'
- for x,kind,color in [(wifi_x,'wifi' if online else 'wifi-off',mint if online else muted),(audio_x,'mute' if vol==0 else 'sound',muted if vol==0 else fg)]:
+ for x,kind,color in [(wifi_x,'wifi' if online else 'wifi-off',mint if online else muted),(audio_x,'mute' if vol==0 else 'phones' if headphones else 'sound',muted if vol==0 else fg)]:
   if (x==wifi_x and link(net)=='未知') or (x==audio_x and vol is None):tx(x+12,33,'?',18,muted,'m')
   else:
    im=icon(kind,color);stamp(im,x,20)
@@ -458,9 +450,9 @@ def desktop(s):
   for k in ['r','right','down','select','b','l','l','select','b','b','x','b']:
    key(k);show();time.sleep(2 if k in ('r','select') else .32)
   return
- if 'light' in prefs:
-  try:console.set_light(prefs['light'])
-  except OSError:pass
+ if session.RUN.exists():
+  message='游戏启动或退出异常，按 B 返回'
+  session.RUN.unlink(missing_ok=True)
  monitor=display.Display()
  s.SDL_StartTextInput()
  try:loop(s,screen,monitor,primary_id)
@@ -470,32 +462,63 @@ def play(s,monitor):
  global message
  i=current();g=active(i)
  if g.get('disabled'):message='当前条目已停用，按 B 返回';return
- try:check(g)
- except (OSError,ValueError,AssertionError):message='启动文件缺失，请返回原厂菜单';return
+ try:owner,cwd,command=check(g)
+ except ValueError:message='请检查启动类型和系统键配置';return
+ except (OSError,AssertionError):message='启动文件缺失，请返回原厂菜单';return
  before=dict(prefs)
  prefs['last']=[tab,pos,0,0,query];prefs['filters']=[sorted(platform_filter),sorted(genre_filter)]
  try:save()
  except OSError:
   prefs.clear();prefs.update(before);message='无法保存位置，请检查存储卡';return
- command=cmd(g)
- cwd='/mnt/vendor/deep/ppsspp' if g['k']=='PSP' else '/'
  console.finish_click()
  monitor.close()
  if live_screen:live_screen.close()
  panel_ui.worker.cancel_scan()
  s.SDL_Quit()
- os.execv(sys.executable,[sys.executable,'-B',str(Path(__file__).resolve().with_name('session.py')),str(i),cwd,*command])
+ os.execv(sys.executable,[sys.executable,'-B',str(Path(__file__).resolve().with_name('session.py')),str(i),owner,cwd,str(prefs.get('low_battery',15)),*command])
 
 def loop(s,screen,monitor,primary):
  sampler=Job()
+ board=None
+ if os.name=='posix' and Path('/dev/disp').exists():
+  board=hardware.Desktop(prefs.get('low_battery',15))
+ try:_loop(s,screen,monitor,primary,sampler,board)
+ finally:
+  if board:board.close()
+
+def _loop(s,screen,monitor,primary,sampler,board):
+ menu_tap=False
  pending=None
  dirty=False
  def before(due):
-  global message,mode,status
-  nonlocal pending,dirty
+  global message,mode,status,headphones
+  nonlocal pending,dirty,menu_tap
   configure(prefs)
   event=monitor.tick(settings.timeout(prefs))
   dirty=False
+  if board:
+   allow=not (event or monitor.blocked() or pending)
+   menu_tap=False
+   try:
+    for code in board.keys(allow):
+     monitor.consume()
+     if code==3:menu_tap=True
+     elif abs(code)==1:board.delta+=code
+     elif abs(code)==2:
+      idx=min(len(hardware.LIGHT)-1,max(0,hardware.closest(display.lcd())+code//2))
+      hardware.set_light(idx)
+      panel_ui.level=idx
+      dirty=True
+    sample_result,level=board.poll(allow,prefs.get('low_battery',15))
+    if isinstance(level,Exception) or isinstance(sample_result,Exception):raise OSError()
+    if level is not None:
+     status=(*status[:2],level,*status[3:]);dirty=True
+    if sample_result:
+     jack,error=sample_result
+     if jack>=0 and bool(jack)!=headphones:headphones=bool(jack);dirty=True
+     if error and allow:message=error;dirty=True
+   except OSError:
+    if allow:message='系统按键或音频设备不可用';dirty=True
   if event or monitor.blocked():
    if pending:message=''
    if event or screen.motion:screen.stop()
@@ -538,6 +561,7 @@ def loop(s,screen,monitor,primary):
     return True
    elif time.monotonic()>pending:
     pending=None;message='请松开按键后重新启动';dirty=True
+  if menu_tap and not actions:actions=[('select',False)]
   for k,repeated in actions:
    if repeated and mode=='settings' and panel_ui.page=='main' and k in ('left','right'):continue
    if monitor.consume():break
@@ -600,6 +624,7 @@ def loop(s,screen,monitor,primary):
   frontend(s,primary,before,idle)
   if not pending:return
   pending=None
+  if board:board.close()
   play(s,monitor)
   screen.show()
 

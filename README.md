@@ -32,6 +32,10 @@ Aurora 是运行在原厂系统里的前端。选择游戏后，桌面释放手�
 
 [原始代码与声明](native/NOTICE) · [适配与编译选段](native/port.py) · [逐行来源](docs/upstream-lines.csv) · [原生库构建](build_core.py)
 
+## 系统键和游戏启动
+
+所有桌面入口走同一套[会话管理](docs/session.md)。移植脚本、NDS、RetroArch 和 PSP 各有明确的按键接管方。菜单键加音量键调整背光。静音会关闭扬声器和模拟线路输出，跳过菜单按键音。游戏进程和后台助手在同一个临时服务里运行，退出时一起清理。
+
 ## 在电脑上预览
 
 已在 Windows 上用 Python、Zig 和 SDL2 验证。建议使用 Python 3.11 或 3.12 的独立虚拟环境。进入仓库目录后运行以下命令。
@@ -48,11 +52,12 @@ python -B preview.py
 
 ```sh
 python -B -X utf8 test_aurora.py
+python -B test_session.py
 python -B build_core.py device
 python -B test_arm.py
 ```
 
-第一条运行桌面回归，后两条构建并仿真验证 ARM64 原生库。测试用目录包含 398 个虚构主条目和 11 个备用版本，无需真实游戏。程序结构和游戏目录格式见[设备适配说明](docs/device.md)。
+前两条验证桌面和会话管理，后两条构建设备库并仿真验证桌面核心。设备版需要同时部署 mustard.so 和 runtime.so。测试用目录包含 398 个虚构主条目和 11 个备用版本，无需真实游戏。程序结构和游戏目录格式见[设备适配说明](docs/device.md)。
 
 ## 实机表现
 

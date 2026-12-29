@@ -7,17 +7,17 @@ THEMES=(('深海','#6bf3cc','#1b3649',(10,45,58),(10,22,36)),
         ('暮紫','#d4b4ff','#373656',(45,37,73),(21,20,39)),
         ('松林','#b5e790','#254439',(24,58,48),(13,30,29)),
         ('琥珀','#ffce82','#4a3434',(64,40,41),(36,21,29)))
-LIGHT=(24,44,66,90,115,140,164,190,219,250)
+from hardware import LIGHT,set_light,audible
 RA_KEYS=('ra_size','ra_theme','ra_status','ra_help','ra_sub')
 # Short labels and one-line descriptions for the 640 x 480 panel.
 GROUPS=(
  ('屏幕声音',(
  ('screen_timeout','自动熄屏','多久不操作就关闭屏幕。'),
- ('light','背光亮度','调整菜单亮度，数值越大越亮。'),
+ ('light','背光亮度','按住菜单键再按音量键，调整屏幕亮度。'),
  ('click','按键音','选择菜单时播放轻提示音。'),
  ('colors','屏幕检测','切换纯色，检查屏幕上的坏点。'),
  ('blank','立即熄屏','只关闭背光，再按实体电源键唤醒。'),
- ('low_battery','低电量提醒','电量降到这个数值时，电池图标变红。'))),
+ ('low_battery','低电量提醒','放电低于或达到阈值时，提示灯亮起。'))),
  ('外观浏览',(
  ('theme','界面配色','更换菜单背景和选中颜色。'),
  ('list','游戏库布局','画廊看封面，列表看完整名称。'),
@@ -59,7 +59,7 @@ OPTIONS={
  'repeat_delay':(range(0,513,16),('关闭',)+tuple(str(n)+' 毫秒' for n in range(16,513,16)),208),
  'accelerate':(range(0,257,16),('关闭',)+tuple(str(n)+' 毫秒' for n in range(16,257,16)),96),
  'screen_timeout':(display.DELAYS,('永不','30 秒','1 分钟','2 分钟','5 分钟','10 分钟','15 分钟','30 分钟'),300),
- 'light':(tuple(range(10)),tuple(str(i)+' 级' for i in range(1,11)),5),
+ 'light':(tuple(range(len(LIGHT))),tuple(str(i)+' 级' for i in range(1,len(LIGHT)+1)),5),
  'theme':(range(len(THEMES)),tuple(t[0] for t in THEMES),0),
  'list':((False,True),('画廊','列表'),False),
  'still':((False,True),('开启','关闭'),False),
@@ -98,11 +98,8 @@ def info(kind,u):
     result.append(('网络接口','wlan0'))
     return result
 
-def set_light(index):
-    if display.external():raise OSError("HDMI active")
-    if display.lcd(LIGHT[index])!=LIGHT[index]:raise OSError('brightness unavailable')
-
 def _effect():
+    if not audible():return False
     import wave,array
     with wave.open('/mnt/vendor/res1/sound/1.wav','rb') as w:
         if w.getsampwidth()!=2:return False
@@ -112,6 +109,7 @@ def _effect():
     return subprocess.run(command,input=data,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=.6).returncode==0
 
 def click():
+    if not audible():return
     from jobs import Job
     if not hasattr(click,'job'):click.job=Job()
     click.job.take()
