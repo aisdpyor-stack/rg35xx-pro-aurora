@@ -35,13 +35,15 @@ def switch(name,on):
 
 def route_outputs(level,jack,playing=False):
     # Mute the amplifier first. Never open it with an unknown jack or a zero gain.
-    if not level or jack!=0: switch('SPK',False)
-    # On H700 this clock also drives DMA. Cutting it blocks synchronous cores.
+    if not level:
+        try: switch('SPK',False)
+        finally: switch('LINEOUT',False)
+    elif jack!=0: switch('SPK',False)
     if playing and not level:
         if 'Mono: 0 ' not in mixer('sget','lineout volume'):
             if 'Mono: 0 ' not in mixer('sset','lineout volume','0'):
                 raise OSError('zero gain unavailable')
-    switch('LINEOUT',bool(level) or playing)
+    if level: switch('LINEOUT',True)
     if level and jack==0: switch('SPK',True)
 
 def set_volume(delta,playing=False):
@@ -86,6 +88,7 @@ def suspend_time():
 
 class Board:
     playing=False
+    gate=None
     def __init__(self,limit,playing=False):
         self.playing=playing
         self.lib=ctypes.CDLL(str(Path(__file__).with_name('runtime.so')))
@@ -100,6 +103,18 @@ class Board:
         self.notice=''
 
     def route(self,jack):
+        try:
+            self.apply_route(jack)
+        except OSError:
+            self.route_key=None
+            raise
+        finally:
+            if self.gate:
+                if self.route_key and self.route_key[1] and self.route_key[0] in (0,1):
+                    if not self.gate.exists(): self.gate.touch(mode=0o644)
+                else: self.gate.unlink(missing_ok=True)
+
+    def apply_route(self,jack):
         import display
         with audio_lock:
             raw=read('openbor_volume')
@@ -156,6 +171,9 @@ class Board:
         return self.jack,self.notice
 
     def close(self):
+        if self.gate:
+            try:self.gate.unlink(missing_ok=True)
+            except OSError:pass
         if self.playing and not audible():
             try: route_outputs(0,-1)
             except OSError: pass
@@ -224,6 +242,8 @@ class GameKeys(Desktop):
     def __init__(self,limit):
         super().__init__(limit)
         self.playing=True
+        self.unmute_until=0
+        self.muted=not audible()
         self.settle=.14
         self.pending_keys={}
         self.reset_levels()
@@ -232,6 +252,28 @@ class GameKeys(Desktop):
         self.pending_keys.clear()
         self.chord=None
         self.last={1:read('openbor_volume'),2:read('brightness')}
+
+    def apply_route(self,jack):
+        # A vendor helper writing a non-zero level during startup or a chord
+        # cannot undo a mute. Allow the transition only after a volume-up.
+        raw=read('openbor_volume')
+        if self.muted and raw.isdecimal() and int(raw)>0:
+            if time.monotonic()>self.unmute_until:
+                self.route_key=None
+                route_outputs(0,-1,True)
+                (POWER/'openbor_volume').write_text('0')
+            else: self.muted=False
+        if raw=='0' and not self.muted:
+            self.muted=True
+            self.unmute_until=0
+        super().apply_route(jack)
+
+    def close(self):
+        try:
+            if self.muted and audible() and time.monotonic()>self.unmute_until:
+                set_volume(-len(VOLUME),playing=True)
+        finally:
+            super().close()
 
     def undo_chord_volume(self,delta):
         if 1 in self.pending_keys: return
@@ -249,8 +291,10 @@ class GameKeys(Desktop):
             if not old.isdecimal(): continue
             delta=1 if code>0 else -1
             if kind==1:
+                self.unmute_until=now+.75 if delta>0 else 0
                 self.chord=None
             if kind==2 and 1 not in self.pending_keys:
+                self.unmute_until=0
                 self.chord=delta,now+.65
                 # PPSSPP may also consume Menu+Volume as a plain volume event.
                 # Undo only the conflicting step observed in the same direction.

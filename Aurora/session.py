@@ -2,7 +2,7 @@
 import os, re, sys, subprocess, json, time, signal
 from pathlib import Path, PurePosixPath
 import preferences
-import hashlib, tempfile
+import hashlib, tempfile, shutil
 
 HERE = Path(__file__).resolve().parent
 BIN = Path('/mnt/vendor/bin')
@@ -51,7 +51,7 @@ def plan(game):
         owner = port_owner(path.read_text('utf8', errors='replace'), game.get('system_keys'))
     else:
         owner = {'PSP':'psp','NDS':'nds'}.get(game['k'],'retro')
-    required = [Path(args[0]),HERE/'runtime.so',Path('/usr/bin/systemd-run'),
+    required = [Path(args[0]),HERE/'runtime.so',HERE/'quiet32.so',HERE/'quiet64.so',Path('/usr/bin/systemd-run'),
                 Path('/bin/mount'),Path('/usr/bin/amixer'),Path('/usr/bin/pgrep'),
                 Path('/mnt/vendor/ctrl/pwr_new.sh'),Path('/mnt/mod/ctrl/pwr_new.sh')]
     if args[0]=='/bin/bash':
@@ -161,13 +161,60 @@ def session_audio(raw):
         raise ValueError('unexpected ALSA switch hooks')
     return re.sub(pattern,'',text).encode()
 
+ALSA_DIR=Path('/etc/alsa')
+CLOCK_CONFIG=b'''
+pcm_type.aurora {
+    lib "/etc/alsa/$LIB/aurora.so"
+}
+pcm.aurora_clock {
+    type aurora
+    slave.pcm "null"
+}
+pcm.!default {
+    type plug
+    slave {
+        pcm "aurora_clock"
+        format S16_LE
+        channels 2
+    }
+}
+pcm.!playback_hp "default"
+pcm.aurora_output {
+    type plug
+    slave.pcm "aurora_card"
+}
+'''
+
+def clock_audio(raw):
+    profile=session_audio(raw)
+    if profile.count(b'pcm.!default {')!=1 or profile.count(b'pcm.playback_hp {')!=1:
+        raise ValueError('unexpected playback aliases')
+    profile=profile.replace(b'pcm.!default {',b'pcm.aurora_card {')
+    profile=profile.replace(b'pcm.playback_hp {',b'pcm.aurora_headphone_card {')
+    return profile+CLOCK_CONFIG
+
 def bind_audio():
     if os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'):
         raise RuntimeError('private mounts required')
     raw=ASOUND.read_bytes()
     if hashlib.sha256(raw).hexdigest()!=STOCK_ALSA:
         raise RuntimeError('unverified ALSA profile')
-    bind_private(ASOUND,session_audio(raw))
+    profile=clock_audio(raw)
+    # The chroot launchers re-bind /etc/alsa. Keep the plugins and permission
+    # file inside the private copy, without changing the firmware directory.
+    with tempfile.TemporaryDirectory(dir='/run') as d:
+        copy=Path(d)/'alsa'
+        shutil.copytree(ALSA_DIR,copy,symlinks=True)
+        if (copy/'aurora.play').exists() or (copy/'lib').exists():
+            raise RuntimeError('unexpected ALSA overlay')
+        subprocess.run(['/bin/mount','-t','tmpfs','-o','size=2M,mode=755,nodev,nosuid',
+                        'tmpfs',str(ALSA_DIR)],check=True,timeout=3)
+        shutil.copytree(copy,ALSA_DIR,dirs_exist_ok=True,symlinks=True)
+    for arch,bits in [('arm-linux-gnueabihf','32'),('aarch64-linux-gnu','64')]:
+        dest=ALSA_DIR/'lib'/arch
+        dest.mkdir(parents=True)
+        shutil.copyfile(HERE/('quiet'+bits+'.so'),dest/'aurora.so')
+    bind_private(ASOUND,profile)
 
 def bind_private(target,local):
     if os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'):
@@ -366,6 +413,7 @@ def foreground(parent, birth, owner, limit, args):
         board.lib.rt_watch()
         if not board.lib.rt_suspend_capable(): raise RuntimeError('stock suspend unavailable')
         bind_audio()
+        board.gate=ALSA_DIR/'aurora.play'
         prepare(args)
         power=acquire_power()
         board.keys(False)

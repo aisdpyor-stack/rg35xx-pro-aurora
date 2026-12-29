@@ -17,7 +17,7 @@
 | 功能 | 上游调用与历史 | 设备差异 |
 | --- | --- | --- |
 | 系统键 | [组合键优先级](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muhotkey.c#L461-L512)、[按下、释放、重同步](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muhotkey.c#L547-L640)、[连发调度](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muhotkey.c#L865-L878)，追溯 [a259bd40](https://github.com/MustardOS/frontend/commit/a259bd40) 和 [cea08b4f](https://github.com/MustardOS/frontend/commit/cea08b4f) | 直接编译组合选择、原始事件和定时重复。菜单加音量调整背光，单独短按菜单保留原快捷操作。忽略超过 300 毫秒的旧事件。系统自动重复仅作按住信号。 |
-| 耳机与静音 | [muaudio 的 debug_jack](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muaudio.c#L72-L110)、[状态变化分发](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muaudio.c#L237-L247) | 直接编译 GPIO 解析。用原厂 ALSA 开关代替 muOS 专用脚本。零音量关闭扬声器。桌面关闭模拟输出并跳过按键音，游戏保持 DMA 时钟。已关闭的开关不重复写。耳机插入时仅允许线路输出。未引入 USB 声卡切换脚本。 |
+| 耳机与静音 | [muaudio 的 debug_jack](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muaudio.c#L72-L110)、[状态变化分发](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/muaudio.c#L237-L247) | 直接编译 GPIO 解析。用原厂 ALSA 开关代替 muOS 专用脚本。零音量关闭扬声器。桌面和游戏都关闭模拟输出。游戏静音时由软件维持计时。已关闭的开关不重复写。耳机插入时仅允许线路输出。未引入 USB 声卡切换脚本。 |
 | 电池 | [mubattery 的阈值和边沿处理](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/mubattery.c#L110-L163) | 直接编译低电量进入和解除逻辑，读取 AXP2202 电池状态，充电或充满时解除，未知值不触发。输出到原厂 lowpwr_led，不引入自动强制关机。 |
 | 电源 | [mususpend 的用户态等待](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/mususpend.c#L311-L359) | 桌面保留按电源键熄屏、仅电源键正常唤醒和背光守护。游戏期间由会话独占 AXP 电源键，单独运行完整 mususpend。没有启用自动 RTC 唤醒。 |
 
@@ -39,9 +39,13 @@
 | 组合键 | [GameKeys](../Aurora/hardware.py#L222) 在游戏期间复用桌面的 muhotkey 事件读取器，不独占手柄。保留原厂控制程序。读回数值已改变就跳过补偿。原生程序观察窗口 140 ms，PPSSPP 为 340 ms。PPSSPP 实测会在约 225 ms 后额外写音量，亮度组合键期间只撤回同方向的一档误写。普通音量事件结束这段保护。 |
 | 返回与存档 | [patch_script 和 prepare](../Aurora/session.py#L218-L283) 校验原厂脚本摘要，在本次挂载空间内调整。保留 RA_launch.sh 第 721–833 行的选核、读攻略后重进、设置回写和同步，保存第 773 行调用结果。autocore.sh 第 90–140 行重试失败时返回非零。setNDS.sh 第 21–43 行保存 DraStic 的结果。五个已核对的移植脚本用 PIPESTATUS 保存游戏返回值。由 systemd 清理本次会话，移除这些路径的全局进程清理。三处存档链接只接受同一目标或新建链接，遇到真实目录或不同链接保留原状并拒绝覆盖。 |
 
-### 为什么静音时保留线路时钟
+### 静音与音频计时
 
-实机对照时音量一直为零，SPK 一直关闭。LINEOUT 关闭时 ALSA 报 RUNNING，但连续两次 hw_ptr 都是 32。打开 LINEOUT 后依次读到 15040、24736、34496，再关闭后两次读数都停在 40960。等待音频的模拟器会停在第一帧。游戏期间保持 LINEOUT，静音先关扬声器，再校验线路增益为零。桌面空闲静音时两路都关。测试需要同时观察开关、增益、PCM 指针的变化和实际画面。读数不能代替听感或耳机实插。
+H700 的线路开关影响音频时钟。实机上关闭 LINEOUT 时，ALSA 可以报告 RUNNING，但 hw_ptr 停在 32，模拟器也会停在首帧。曾尝试在游戏期间保留 LINEOUT，用户报告连续开关有噪音，已撤销这一做法。**静音必须同时关闭 SPK 和 LINEOUT，测试不允许通过打开任一路来验证时钟。**
+
+[quiet.c](../native/quiet.c) 接入原厂 [ALSA 1.2.6.1 extplug](https://github.com/alsa-project/alsa-lib/blob/v1.2.6.1/src/pcm/pcm_extplug.c) 和 [null](https://github.com/alsa-project/alsa-lib/blob/v1.2.6.1/src/pcm/pcm_null.c) 插件。null 本身没有实时播放时钟，适配层按采样率和帧数计算单调时钟绝对时间。静音时丢弃数据，不打开模拟声卡。公开的 default 和 playback_hp 经 plug 协商格式。音量非零且输出路径就绪时才允许向原有 DAC 路径转发。游戏从静音启动后，观察到单独的音量加按键才能解除静音。固件脚本单独写非零值不能授权开声。配置、许可文件和插件只在游戏挂载空间内生效。显式直开硬件、HDMI 或自行替换 ALSA 配置的程序需单独检查。
+
+从匹配的设备 SDK 准备以下目录。把 /usr/include/alsa 放在 SDK/alsa，把两种 ABI 的 libasound.so.2 实体分别放在 SDK/arm-linux-gnueabihf/libasound.so 和 SDK/aarch64-linux-gnu/libasound.so。仓库不分发设备库。使用 Zig 0.14.1 运行 `python -B build_audio.py SDK --probe`，部署 Aurora/quiet32.so 和 Aurora/quiet64.so。测试时将 SDK/probe32 与 SDK/probe64 放在临时工作目录，赋予执行权限，运行 `bash test_quiet.sh`。脚本见 [native/test_quiet.sh](../native/test_quiet.sh)，先创建独立挂载空间并遮蔽 /dev/snd，再将输出改为 null。只在此环境中测试放行与撤销，不能用用户的游戏做循环开关测试。
 
 ### 可选 FAKE-08
 
@@ -62,4 +66,4 @@ python -B build_fake08.py fake08-src
 
 实机覆盖了四种处理方式，包含正常退出、非零返回、脱离进程组的测试子进程回收、桌面熄屏时的普通输入、按键注入调光及音量变化。耳机真实插拔、深度休眠、实际低电量、不同固件和长时间游玩仍需单独验证。
 
-持续输出声音的游戏已设为零音量时，在设备项目目录运行 `python3 -B probe_session.py`。只读检查连续五次 PCM 所属服务、播放指针、硬件档位、增益和开关。没有音轨、暂停、更换音频设备时不适用。不能用一次 ALSA RUNNING 或一次图形设备打开代替此项检查。
+掌机处于静音时，在设备项目目录运行 `python3 -B probe_session.py`，连续十次只读检查声卡、档位、增益和两个输出开关。软件时钟实测覆盖两套 ABI、48 kHz 和 44.1 kHz 双声道、22.05 kHz 单声道。此项不能验证物理出声、主观听感或每个游戏的音频兼容性。

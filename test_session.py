@@ -147,24 +147,45 @@ class Entry(unittest.TestCase):
                 light.assert_called_once_with(6)
 
     def test_playback_probe(self):
-        from probe_session import pcm,check
-        state='state: RUNNING\nowner_pid   : 101\nhw_ptr      : 32\nappl_ptr    : 3104'
-        first=(*pcm(state),'0',0,'off','on')
-        second=(101,15040,'0',0,'off','on')
-        check([first,second])
-        for bad in (first,(102,15040,'0',0,'off','on'),(101,15040,'0',0,'on','on'),
-                    (101,15040,'0',0,'off','off'),(101,15040,'0',5,'off','on')):
-            with self.assertRaises(ValueError): check([first,bad])
+        from probe_session import check
+        quiet=('closed','0',0,'off','off')
+        check([quiet]*5)
+        for bad in [('RUNNING','0',0,'off','off'),('closed','0',0,'off','on'),
+                    ('closed','0',0,'on','off'),('closed','0',5,'off','off')]:
+            with self.assertRaises(ValueError): check([quiet,bad])
+
+    def test_game_mute_latch(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)),patch('display.external',return_value=False),patch.object(h,'mixer',return_value='Mono: 0 '),patch.object(h,'switch') as sw:
+            b=h.GameKeys.__new__(h.GameKeys)
+            b.gate=Path(tmp)/'allow'
+            b.muted=b.playing=True
+            b.unmute_until=0
+            b.route_key=None
+            vol=Path(tmp)/'openbor_volume'
+            for jack in [0,1,-1,0]:
+                vol.write_text('1')
+                b.route(jack)
+                self.assertEqual(vol.read_text(),'0')
+                self.assertFalse(b.gate.exists())
+            self.assertFalse(any(c.args[1] for c in sw.call_args_list))
+            b.unmute_until=float('inf')
+            vol.write_text('1')
+            b.route(0)
+            self.assertTrue(b.gate.exists())
+            vol.write_text('0')
+            b.route(0)
+            self.assertFalse(b.gate.exists())
+            self.assertTrue(b.muted)
 
     def test_silent_playback_clock(self):
         for jack in (-1,0,1):
             with patch.object(h,'switch') as sw,patch.object(h,'mixer',side_effect=['Mono: 21 ','Mono: 0 ']) as m:
                 h.route_outputs(0,jack,True)
-                self.assertEqual([c.args for c in sw.call_args_list],[('SPK',False),('LINEOUT',True)])
+                self.assertEqual([c.args for c in sw.call_args_list],[('SPK',False),('LINEOUT',False)])
                 self.assertEqual(m.call_args.args,('sset','lineout volume','0'))
         with patch.object(h,'switch') as sw,patch.object(h,'mixer',return_value='Mono: 21 '):
             with self.assertRaises(OSError): h.route_outputs(0,0,True)
-            sw.assert_called_once_with('SPK',False)
+            self.assertFalse(any(c.args[1] for c in sw.call_args_list))
 
     def test_no_repeated_switch_writes(self):
         with patch.object(h,'mixer',return_value='  : values=off') as mixer:
