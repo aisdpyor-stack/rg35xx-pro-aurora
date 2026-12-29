@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#ifdef _WIN32
+#define API __declspec(dllexport)
+#else
+#define API __attribute__((visibility("default")))
+#endif

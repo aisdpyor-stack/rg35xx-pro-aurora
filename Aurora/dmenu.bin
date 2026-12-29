@@ -1,0 +1,18 @@
+#!/bin/bash
+dir=/mnt/mmc/Aurora
+stock=/mnt/vendor/bin/dmenu.bin
+if [ -e "$dir/stock" ] || [ -e /run/aurora-stock ] || [ ! -r "$dir/ui.py" ] || [ ! -x /mnt/mod/ctrl/RA_launch.sh ] || [ "$(cat /mnt/vendor/oem/version.ini)" != 20251206 ] || [ "$(cat /mnt/vendor/oem/board.ini)" != RG35xxPRO ]; then
+ exec "$stock"
+fi
+export HOME=/ TERM=linux
+export LD_LIBRARY_PATH=/usr/lib32:/usr/lib:/mnt/vendor/lib
+while true; do
+ cd "$dir" || break
+ python3 -B ui.py > /tmp/aurora-session.log 2>&1
+ result=$?
+ if [ "$result" != 0 ] || [ -e "$dir/stock" ]; then break; fi
+ sleep .25
+done
+cd /
+touch /run/aurora-stock
+exec "$stock"

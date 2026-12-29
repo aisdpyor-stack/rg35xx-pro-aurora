@@ -1,0 +1,6 @@
+Pillow>=9.2
+PySDL2==0.9.17
+pysdl2-dll==2.32.10
+ziglang==0.14.1
+pyelftools==0.33
+unicorn==2.1.4

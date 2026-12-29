@@ -1,0 +1,56 @@
+Aurora port, 2026-12-29. MustardOS/frontend contributors.
+https://github.com/MustardOS/frontend/tree/439c6fd5bebec4cac9ead1bc567233641d8541c4
+GPL version 3. See upstream/LICENSE. No affiliation or endorsement.
+The unmodified clock.c, config_value.c/.h and marked excerpts come from the
+commit above. extract.py specifies every file and range. Local adapters use
+SDL2 events, one primary joystick, the existing sysfs gauge and a nonblocking
+power-key descriptor. No muOS kernel changes, daemon installation or emulators.
+The Windows host substitutes an in-memory input device and monotonic clock.
+Build instructions and corresponding source are included. No license is
+granted here for artwork, games, firmware, or third-party data.
+
+2026-12-29 revision 2. Unedited upstream files now also include SDL compatibility,
+platform input and battery, runtime init and perf, modal, item and navigation
+sources. See port.py for all build-time C edits and extract.py for copied
+sections. The generated translation unit uses the stock controller, backend
+callbacks, SDL2 waiting, an event budget, a neutral fence, a headless focus
+list, an in-memory gauge and performance series. No video-preview service,
+muinput node relocation or muOS filesystem writes are enabled.
+SDL2-headers.zip contains unmodified headers and LICENSE.txt from
+https://www.libsdl.org/release/SDL2-devel-2.32.10-VC.zip
+Original distribution SHA256 af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e
+Simple DirectMedia Layer, Copyright (C) 1997-2025 Sam Lantinga.
+SDL2 runtime provided separately by the existing system.
+
+Revision 3 uses the original muX widget tree, focus lists, styles, flow,
+spatial grid, keyboard, options, labels, fields and UTF-8 layout. This
+supersedes revision 2's headless focus list. The SDL/Pillow display adapter
+uses the stock font, leaving out atlas drawing and optional vector shaping.
+See port.py for changed or omitted ranges and widgets.c and labels.c for
+the ABI. Upstream copyrights and GPL terms apply to the port.
+
+Revision 4 integrates upstream gpu.c, lookup.c, the cover worker, scan and
+network settlement code. See port.py for the changed ranges. Stock adapters
+use the resident SDL2 API, a Pillow decoder, in-memory catalogue tables and
+NetworkManager properties. All original files retain their upstream names.
+
+Revision 5 ports font.c, shape.c, picture.c, picture.h and paint.c (boxes,
+glyphs and bitmap placement). See port.py for stock includes, optional ABI
+binding and allocation guards. The unmodified stb_truetype.h 1.26 bundled
+by MustardOS is by Sean Barrett and contributors. Its public domain / MIT
+terms are at the end of the file. Only use the built-in trusted system face.
+font-headers.zip contains unmodified system development headers and the
+corresponding copyright files from the stock Ubuntu libfreetype-dev
+2.11.1+dfsg-1ubuntu0.2 and libharfbuzz-dev 2.7.4-1ubuntu3 packages.
+Use the GPLv2-or-later option for FreeType. See share/doc in that archive.
+No system font file, SDL_image, FreeType or HarfBuzz binary is distributed.
+
+SDL_image JPEG reader from libsdl-org/SDL_image release-2.8.2
+https://github.com/libsdl-org/SDL_image/blob/abcf63aa71b4e3ac32120fa9870a6500ddcdcc89/src/IMG_jpg.c
+Copyright (C) 1997-2024 Sam Lantinga. Full zlib notice preserved in
+upstream/IMG_jpg.c and the generated excerpt. Modified by this port for
+checked dimensions, native libjpeg-turbo BGRA output, thumbnail scaling and
+runtime binding. See jpeg_port in port.py. The separate jpeg-headers.zip
+contains stock libjpeg-turbo8-dev 2.1.2-0ubuntu1 headers with their original
+notices and Ubuntu copyright file. This software is based in part on the
+work of the Independent JPEG Group. No codec binaries are redistributed.
