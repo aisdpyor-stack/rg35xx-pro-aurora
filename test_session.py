@@ -47,6 +47,19 @@ class Entry(unittest.TestCase):
                 ctrl.watch()
             self.assertEqual(spawn.call_count,2)
             self.assertEqual(ctrl.birth,'79')
+    def test_alsa_profile(self):
+        def hook(name):
+            return '{ name "'+name+'" preserve true lock true value 1 }'
+        vendor='pcm.!default { '+hook('LINEOUT Switch')+hook('SPK Switch')+hook('digital volume')+' }'
+        vendor+='pcm.playback_hp { '+hook('LINEOUT Switch')+' } pcm.playback_hdmi { type hw }'
+        actual=s.session_audio(vendor.encode())
+        self.assertNotIn(b'Switch',actual)
+        self.assertIn(b'digital volume',actual)
+        self.assertIn(b'pcm.playback_hdmi',actual)
+        with self.assertRaises(ValueError):s.session_audio(b'unrecognised')
+        with patch.object(s.os.path,'samefile',return_value=True),patch.object(s.subprocess,'run') as mount:
+            with self.assertRaises(RuntimeError):s.bind_audio()
+            mount.assert_not_called()
     def test_scope(self):
         with patch.object(s,'identity',return_value='1'):
             args=s.service('port','/',15,['/bin/bash','/a b/test.sh'])
@@ -91,6 +104,16 @@ class Entry(unittest.TestCase):
 
 @unittest.skipUnless(os.name=='posix' and os.uname().machine=='aarch64','requires ARM64 build')
 class Native(unittest.TestCase):
+    def test_stock_config(self):
+        if not s.ASOUND.exists() or not Path('/mnt/vendor/oem/board.ini').exists():
+            self.skipTest('requires stock firmware')
+        raw=s.ASOUND.read_bytes()
+        import hashlib
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),s.STOCK_ALSA)
+        local=s.session_audio(raw)
+        self.assertEqual(hashlib.sha256(local).hexdigest(),
+                         '2a7d8f240506257dc26f5bf5972309b3e0c725ee666c748480bef7a69e153a80')
+        self.assertEqual(s.ASOUND.read_bytes(),raw)
     def test_battery_and_led(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)):
             b=h.Board(15)

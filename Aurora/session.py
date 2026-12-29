@@ -2,6 +2,7 @@
 import os, re, sys, subprocess, json, time, signal
 from pathlib import Path, PurePosixPath
 import preferences
+import hashlib, tempfile
 
 HERE = Path(__file__).resolve().parent
 BIN = Path('/mnt/vendor/bin')
@@ -123,8 +124,36 @@ class Controller:
         self.start()
         if not self.pid or not identity(self.pid): raise RuntimeError('missing custom controller')
 
+# The vendor PCM hooks write AND lock these switches on every open. Volume 0
+# alone leaves the amp active. Keep the device, DAC paths, gain and HDMI hooks.
+ASOUND = Path('/etc/asound.conf')
+STOCK_ALSA = '9c22d6cbd379556874e97be914af8aa7ed74903af4fdbde5487a7fd2703579a3'
+
+def session_audio(raw):
+    text=raw.decode('utf8')
+    pattern=r'\{\s*name\s+"(LINEOUT|SPK) Switch"\s+preserve\s+true\s+lock\s+true\s+value\s+1\s*\}'
+    if re.findall(pattern,text)!=['LINEOUT','SPK','LINEOUT']:
+        raise ValueError('unexpected ALSA switch hooks')
+    return re.sub(pattern,'',text).encode()
+
+def bind_audio():
+    if os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'):
+        raise RuntimeError('private mounts required')
+    raw=ASOUND.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=STOCK_ALSA:
+        raise RuntimeError('unverified ALSA profile')
+    local=session_audio(raw)
+    with tempfile.NamedTemporaryFile(dir='/run') as f:
+        f.write(local)
+        f.flush()
+        os.fchmod(f.fileno(),0o644)
+        subprocess.run(['/bin/mount','--bind',f.name,str(ASOUND)],check=True,timeout=3)
+        subprocess.run(['/bin/mount','-o','remount,bind,ro',str(ASOUND)],check=True,timeout=3)
+        if ASOUND.read_bytes()!=local: raise RuntimeError('audio profile not active')
+
 def foreground(parent, birth, owner, limit, args):
     from hardware import Board
+    import display
     board = Board(limit)
     def stop(*_):
         raise SystemExit(42)
@@ -142,8 +171,11 @@ def foreground(parent, birth, owner, limit, args):
         for name in unsafe[owner]:
             if subprocess.run(['/usr/bin/pgrep','-x',name],stdout=subprocess.DEVNULL).returncode!=1:
                 raise RuntimeError('busy: '+name)
+        bind_audio()
         ctrl.start()
         board.sample()
+        if board.route_key is None and not display.external():
+            raise RuntimeError('audio routing unavailable')
         game = subprocess.Popen(args, stdin=subprocess.DEVNULL)
         next_check = time.monotonic()+1
         while True:

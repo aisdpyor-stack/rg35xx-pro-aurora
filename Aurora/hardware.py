@@ -97,6 +97,8 @@ class Board:
             if jack not in (0,1) and level: return
             key=(jack,bool(level))
             if key==self.route_key and time.monotonic()<self.verify_after: return
+            if level and self.route_key and not self.route_key[1]:
+                mixer('sset','lineout volume',str(VOLUME[level]))
             route_outputs(level,jack)
             self.route_key=key
             self.verify_after=time.monotonic()+4

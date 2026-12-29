@@ -105,7 +105,9 @@ def _effect():
         if w.getsampwidth()!=2:return False
         samples=array.array('h',w.readframes(w.getframerate()//12))
         data=array.array('h',(v//10 for v in samples)).tobytes()
-        command=['aplay','-q','-t','raw','-f','S16_LE','-c',str(w.getnchannels()),'-r',str(w.getframerate())]
+        if not audible():return False
+        # playback_hp leaves the speaker gate alone when the jack is plugged.
+        command=['aplay','-q','-D','playback_hp','-t','raw','-f','S16_LE','-c',str(w.getnchannels()),'-r',str(w.getframerate())]
     return subprocess.run(command,input=data,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=.6).returncode==0
 
 def click():

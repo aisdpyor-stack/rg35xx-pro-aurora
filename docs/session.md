@@ -21,6 +21,12 @@
 | 电池 | [mubattery 的阈值和边沿处理](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/mubattery.c#L110-L163) | 直接编译低电量进入和解除逻辑，读取 AXP2202 电池状态，充电或充满时解除，未知值不触发。输出到原厂 lowpwr_led，不引入自动强制关机。 |
 | 电源 | [mususpend 的用户态等待](https://github.com/MustardOS/frontend/blob/439c6fd5bebec4cac9ead1bc567233641d8541c4/module/mususpend.c#L311-L359) | 桌面保留按电源键熄屏、仅电源键正常唤醒和背光守护。游戏期间保留原厂电源控制链。未启用 muOS 的 CPU 策略、RTC 或深度休眠服务。 |
 
+## 游戏静音与声卡配置
+
+原厂 ALSA 的默认播放路径在打开时会把 SPK 和 LINEOUT 写成 1 并加锁，耳机路径也会锁住 LINEOUT。因此菜单里只调低音量，或者在声卡打开后再关开关，都无法可靠维持静音。进入游戏前，程序校验原厂配置 SHA256 和挂载命名空间，用临时只读绑定在本次服务中去掉三个强制输出动作。其余声道、数字音量和 HDMI 配置沿用原文。游戏启动器在独立根目录里复制配置时也会继承这份会话配置。系统文件原样保留，退出后临时挂载消失。配置不匹配、隔离失败或混音器不可用时阻止启动。
+
+本机配置 SHA256 为 `9c22d6cbd379556874e97be914af8aa7ed74903af4fdbde5487a7fd2703579a3`。其他版本须先检查控制器名称、ALSA 播放路径与锁行为。不要仅替换校验值。设备测试会核对源文件和变换结果。实际游戏播放状态下，静音时连续 20 次采样均显示两个开关关闭且未被锁定。
+
 ## 验证
 
 在项目根目录运行 `python -B build_core.py`、`python -B test_session.py`。设备构建 `python -B build_core.py device` 同时生成 mustard.so 与 runtime.so。ARM64 上再运行 test_session.py，附加测试用匿名管道及临时电池节点，不会改变真实电量或播放声音。
