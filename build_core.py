@@ -19,6 +19,8 @@ def build(target='host'):
         generate(Path(tmp))
         if cross:
             runtime(Path(tmp))
+            subprocess.run([zig,'cc','-O2',*cross,'native/upstream/module/mususpend.c',
+                            '-o',str(path.with_name('mususpend'))],cwd=root,check=True)
             subprocess.run([zig,'cc','-O2','-shared','-fvisibility=hidden','-I',tmp,*cross,
                             'native/runtime.c','-o',str(path.with_name('runtime.so'))],cwd=root,check=True)
         subprocess.run([zig,'cc','-Wno-duplicate-decl-specifier','-DMU_SDL_MAJOR=2','-I',tmp,'-O2','-shared','-fvisibility=hidden','-I','native','-I','native/upstream','-I','native/upstream/mux/src','-I','native/upstream/vendor','-I',str(Path(tmp)/'include'),'-I',str(Path(tmp)/'include/freetype2'),'-I',str(Path(tmp)/'include/aarch64-linux-gnu'),

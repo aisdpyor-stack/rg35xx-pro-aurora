@@ -178,8 +178,9 @@ def generate(tmp):
 def runtime(tmp):
     hot='module/muhotkey.c'
     sections=[
-      ('module/muaudio.c',[(72,84),(92,110)],{}),
-      ('module/mubattery.c',[(21,21),(116,133)],{
+      ('module/muaudio.c',[(1,16),(28,28),(32,33),(38,38),(42,42),(72,147),(171,205)],{
+          (109,109):'    return !strcmp(level+1,"hi") ? 1 : !strcmp(level+1,"lo") ? 0 : -1;'}),
+      ('module/mubattery.c',[(18,18),(21,21),(28,31),(116,133)],{
           (118,118):'                    && battery_get_capacity() <= threshold;',
           (132,132):''}),
       (hot,[(39,39),(164,164),(167,171),(180,181),(461,512),(547,640)],{

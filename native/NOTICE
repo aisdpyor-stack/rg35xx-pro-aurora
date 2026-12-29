@@ -59,3 +59,10 @@ work of the Independent JPEG Group. No codec binaries are redistributed.
 from the same pinned GPL-3.0-only tree. native/port.py selects routines and
 marks changes for the stock firmware. native/runtime.c binds the H700 inputs,
 jack and low-battery transitions without running a second muOS daemon.
+
+2026-12-30. module/mususpend.c is built as a separate executable directly
+from the same GPL-3.0-only revision. power.inc contains unmodified excerpts
+for checking kernel capabilities in the game service. Corresponding source,
+the original license, extraction and build scripts accompany this project.
+Optional FAKE-08 and z8lua are independently built from upstream checkouts.
+No core binary or game data is distributed here.

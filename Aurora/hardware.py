@@ -33,24 +33,31 @@ def switch(name,on):
     if 'values='+target not in mixer('cset',control,'1' if on else '0'):
         raise OSError('audio switch failed')
 
-def route_outputs(level,jack):
+def route_outputs(level,jack,playing=False):
     # Mute the amplifier first. Never open it with an unknown jack or a zero gain.
     if not level or jack!=0: switch('SPK',False)
-    switch('LINEOUT',bool(level))
+    # On H700 this clock also drives DMA. Cutting it blocks synchronous cores.
+    if playing and not level:
+        if 'Mono: 0 ' not in mixer('sget','lineout volume'):
+            if 'Mono: 0 ' not in mixer('sset','lineout volume','0'):
+                raise OSError('zero gain unavailable')
+    switch('LINEOUT',bool(level) or playing)
     if level and jack==0: switch('SPK',True)
 
-def set_volume(delta):
+def set_volume(delta,playing=False):
     with audio_lock:
         old=read('openbor_volume')
         if not old.isdecimal() or int(old)>=len(VOLUME): raise OSError('bad volume')
         level=min(len(VOLUME)-1,max(0,int(old)+delta))
         if level==int(old): return level
-        if level==0: route_outputs(0,-1)
+        if level==0: switch("SPK",False)
         try:
             mixer('sset','lineout volume',str(VOLUME[level]))
             (POWER/'openbor_volume').write_text(str(level))
             if read('openbor_volume')!=str(level): raise OSError('volume readback')
+            if level==0: route_outputs(0,-1,playing)
         except OSError:
+            if read('openbor_volume')!=old: (POWER/'openbor_volume').write_text(old)
             mixer('sset','lineout volume',str(VOLUME[int(old)]))
             raise
         return level
@@ -73,14 +80,21 @@ def set_light(level):
 def closest(value):
     return min(range(len(LIGHT)),key=lambda i:abs(LIGHT[i]-value))
 
+def suspend_time():
+    # CLOCK_MONOTONIC excludes suspend. CLOCK_BOOTTIME includes it.
+    return time.clock_gettime(time.CLOCK_BOOTTIME)-time.monotonic()
+
 class Board:
-    def __init__(self,limit):
+    playing=False
+    def __init__(self,limit,playing=False):
+        self.playing=playing
         self.lib=ctypes.CDLL(str(Path(__file__).with_name('runtime.so')))
         self.limit=limit
         self.jack=-1
         self.route_key=None
         self.verify_after=0
-        self.led=False
+        self.sleep=suspend_time()
+        self.led=None
         self.pending=None
         self.next_check=0
         self.notice=''
@@ -89,17 +103,26 @@ class Board:
         import display
         with audio_lock:
             raw=read('openbor_volume')
-            if not raw.isdecimal() or int(raw)>=len(VOLUME): return
+            if not raw.isdecimal() or int(raw)>=len(VOLUME):
+                self.route_key=None
+                route_outputs(0,-1,self.playing)
+                raise OSError('unknown gain')
             level=int(raw)
-            if display.external() and level:
+            if level and display.external():
+                switch('SPK',False)
                 self.route_key=None
                 return
-            if jack not in (0,1) and level: return
-            key=(jack,bool(level))
+            if jack not in (0,1) and level:
+                self.route_key=None
+                self.jack=-1
+                switch('SPK',False)
+                raise OSError('unknown jack')
+            key=(jack,level)
             if key==self.route_key and time.monotonic()<self.verify_after: return
-            if level and self.route_key and not self.route_key[1]:
+            if level and ((self.playing and key!=self.route_key) or (self.route_key and not self.route_key[1])):
                 mixer('sset','lineout volume',str(VOLUME[level]))
-            route_outputs(level,jack)
+            self.route_key=None
+            route_outputs(level,jack,self.playing)
             self.route_key=key
             self.verify_after=time.monotonic()+4
             self.jack=jack
@@ -107,17 +130,23 @@ class Board:
     def battery(self):
         status=read('status')
         pct=read('capacity')
-        if status not in ('Discharging','Not charging','Charging','Full') or not pct.isdecimal(): return
+        if status not in ('Discharging','Not charging','Charging','Full') or not pct.isdecimal() or int(pct)>100: return
         edge=self.lib.rt_battery(int(pct),int(status in ('Charging','Full')),self.limit)
         if edge: self.pending=edge>0
+        elif self.led is None and self.pending is None: self.pending=False
         if self.pending is not None:
             (POWER/'lowpwr_led').write_text('1\n' if self.pending else '0\n')
             self.led=self.pending
             self.pending=None
 
-    def sample(self):
+    def sample(self,force=False):
+        slept=suspend_time()
+        if self.lib.rt_resume(int(force or abs(slept-self.sleep)>.05)):
+            self.sleep=slept
+            self.route_key=self.led=self.pending=None
+            self.next_check=0
         if time.monotonic()<self.next_check: return
-        self.next_check=time.monotonic()+.5
+        self.next_check=time.monotonic()+self.lib.rt_poll_ms()/1000
         errors=[]
         try: self.route(self.lib.rt_jack())
         except OSError: errors.append('耳机切换失败')
@@ -127,7 +156,11 @@ class Board:
         return self.jack,self.notice
 
     def close(self):
-        if self.led:
+        if self.playing and not audible():
+            try: route_outputs(0,-1)
+            except OSError: pass
+        self.lib.rt_release()
+        if self.led or self.pending is not None:
             try: (POWER/'lowpwr_led').write_text('0\n')
             except OSError: pass
             self.lib.rt_battery(100,1,0)
@@ -140,6 +173,7 @@ class Desktop(Board):
         self.retry=0
         self.events=(ctypes.c_int*64)()
         self.sampler=Job()
+        self.resumed=False
         self.audio=Job()
         self.delta=0
         self.lib.rt_reset()
@@ -163,11 +197,13 @@ class Desktop(Board):
             raise OSError('input disconnected')
         return self.events[:n]
 
-    def poll(self,allow,limit):
+    def poll(self,allow,limit,wake=False):
         self.limit=limit
+        if wake: self.resumed=True
         sample=self.sampler.take()
-        if not self.sampler.busy and time.monotonic()>=self.next_check:
-            self.sampler.start(self.sample)
+        if not self.sampler.busy and (self.resumed or time.monotonic()>=self.next_check):
+            self.sampler.start(self.sample,self.resumed)
+            self.resumed=False
         level=self.audio.take()
         if not allow: self.delta=0
         if self.delta and not self.audio.busy:
@@ -182,3 +218,55 @@ class Desktop(Board):
         for job in (self.audio,self.sampler):
             if job.busy: job.join()
         super().close()
+
+class GameKeys(Desktop):
+    """Keep native gamepad delivery. Observe the vendor's result before fallback."""
+    def __init__(self,limit):
+        super().__init__(limit)
+        self.playing=True
+        self.settle=.14
+        self.pending_keys={}
+        self.reset_levels()
+
+    def reset_levels(self):
+        self.pending_keys.clear()
+        self.chord=None
+        self.last={1:read('openbor_volume'),2:read('brightness')}
+
+    def undo_chord_volume(self,delta):
+        if 1 in self.pending_keys: return
+        before=self.last[1]
+        after=read('openbor_volume')
+        if before.isdecimal() and after.isdecimal() and int(after)-int(before)==delta:
+            set_volume(-delta,playing=True)
+
+    def dispatch(self):
+        now=time.monotonic()
+        for code in self.keys(True):
+            kind=abs(code)
+            if kind not in (1,2): continue
+            old=self.last[kind]
+            if not old.isdecimal(): continue
+            delta=1 if code>0 else -1
+            if kind==1:
+                self.chord=None
+            if kind==2 and 1 not in self.pending_keys:
+                self.chord=delta,now+.65
+                # PPSSPP may also consume Menu+Volume as a plain volume event.
+                # Undo only the conflicting step observed in the same direction.
+            if kind not in self.pending_keys or self.pending_keys[kind][1]!=delta:
+                self.pending_keys[kind]=old,delta,now+self.settle
+        if self.chord:
+            delta,until=self.chord
+            if now<until: self.undo_chord_volume(delta)
+            else: self.chord=None
+        for kind,(old,delta,due) in list(self.pending_keys.items()):
+            if now<due: continue
+            del self.pending_keys[kind]
+            field='openbor_volume' if kind==1 else 'brightness'
+            value=read(field)
+            if value==old:
+                if kind==1: set_volume(delta,playing=True)
+                else: set_light(max(0,min(len(LIGHT)-1,int(old)+delta)))
+            self.last[kind]=read(field)
+            self.next_check=0

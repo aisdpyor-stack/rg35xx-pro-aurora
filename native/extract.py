@@ -45,3 +45,6 @@ extract('linux.inc',('module/mususpend.c',(20,20),(33,35),(101,124),(229,274),(2
 
 for file in ('module/muhotkey.c','module/mubattery.c','module/muaudio.c'):
     extract(file,(file,))
+
+extract('power.inc',('module/mususpend.c',(101,124),(196,213),(642,665)))
+extract('module/mususpend.c',('module/mususpend.c',))

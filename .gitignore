@@ -25,3 +25,5 @@ __pycache__/
 *.pdb
 *.exp
 *.o
+/Aurora/mususpend
+/Aurora/fake08-NOTICE.txt

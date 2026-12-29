@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // H700 bindings for MustardOS/frontend. Extracted code is in runtime.inc.
+#include <ctype.h>
 #include <stdint.h>
 #include <linux/input.h>
 #include <fcntl.h>
@@ -9,7 +10,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #define API __attribute__((visibility("default")))
-#define DEBUG_GPIO "/sys/kernel/debug/gpio"
+
 typedef enum { mux_input_vol_up, mux_input_vol_down, mux_input_menu } mux_input_type;
 typedef enum { mux_input_press, mux_input_hold, mux_input_release } mux_input_action;
 typedef struct {
@@ -43,7 +44,38 @@ API int rt_clock(int fd) {
     int clock_id=CLOCK_MONOTONIC;
     return ioctl(fd, EVIOCSCLOCKID, &clock_id);
 }
-API int rt_jack(void){return debug_jack();}
+// Keep the power-state reader separate from muaudio's differently typed helper.
+#define read_text power_read_text
+#include "upstream/power.inc"
+#undef read_text
+API int rt_suspend_capable(void) {
+    char state[16];
+    return resolve_kernel_state("mem",state,sizeof state)==0;
+}
+static int jack_fd=-1;
+API void rt_release(void) {
+    if (jack_fd>=0) close(jack_fd);
+    jack_fd=-1;
+}
+API int rt_jack(void) {
+    // Prefer the labelled internal jack over unrelated external gamepads.
+    int value=read_jack(jack_source_for("debug",&jack_fd),jack_fd);
+    if (value>=0) return value;
+    if (jack_fd<0 && jack_source_for("input",&jack_fd)==jack_none) return -1;
+    value=read_jack(jack_input,jack_fd);
+    if (value<0) rt_release();
+    return value;
+}
+API int rt_poll_ms(void) {return JACK_POLL_MS;}
+API void rt_watch(void) {signal(SIGCONT,handle_resume);}
+API int rt_resume(int wake) {
+    if (wake) handle_resume(SIGCONT);
+    if (!resumed) return 0;
+    resumed=0;
+    rt_release();
+    low_battery_active=0;
+    return 1;
+}
 API int rt_battery(int pct,int power,int limit){
     if (pct<0 || pct>100 || power<0 || limit<0 || limit>100) return 0;
     capacity=pct; charging=power; threshold=limit; edge=0;

@@ -67,6 +67,35 @@ class Entry(unittest.TestCase):
             self.assertIn('--property=PrivateMounts=yes',args)
             self.assertEqual(args[-1],'/a b/test.sh')
             self.assertNotIn('-c',args)
+    def test_variant_gate(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(s,'HERE',Path(d)),patch.object(s,'plan',side_effect=lambda g:g['i']):
+            (Path(d)/'db.json').write_text('[[],[{"i":1,"alt":[{"i":8},{"i":7,"disabled":true}]}]]')
+            self.assertEqual(s.selected(1,1),8)
+            for idx in (-1,2,3):
+                with self.assertRaises(ValueError): s.selected(1,idx)
+            with self.assertRaises(ValueError): s.selected(999,0)
+            self.assertEqual(s.main(['--foreground','1','1','port','15','bash']),42)
+
+    def test_launcher_profiles(self):
+        import hashlib
+        for name in s.FIRMWARE:
+            with self.assertRaises(ValueError): s.patch_script(name,b'changed')
+        with self.assertRaises(ValueError): s.patch_script('/port',b'kill -9 $(pidof gptokeyb)')
+        with tempfile.TemporaryDirectory() as d:
+            for key,text in [(s.RA,'    eval ${RUNTHIS}\npkill -f evtest\npkill -f mpv\nsync\nexit 0'),
+                             (s.NDS,'run_nds() {\n\tstop_nds\n\t./drastic  "$1"\n\tsync\n}\nrun_nds'),
+                             ('port','false | true\nkill -9 $(pidof gptokeyb)\ntrue')]:
+                raw=text.encode()
+                digest=hashlib.sha256(raw).hexdigest()
+                with patch.dict(s.FIRMWARE,{key:digest} if key!='port' else {}),patch.dict(
+                    s.PORT_PROFILES,{digest:('false |',1)}):
+                    out=s.patch_script(key,raw)
+                self.assertNotIn(b'pkill',out)
+                self.assertNotIn(b'pidof',out)
+                if os.name=='posix':
+                    cmd='sync(){ :; }; RUNTHIS=false; '+out.decode().replace('./drastic','false')
+                    self.assertEqual(s.subprocess.run(['/bin/bash','-c',cmd],cwd=d).returncode,1)
+
     def test_volume_rollback(self):
         with patch.object(h,'read',return_value='5'),patch.object(h,'mixer') as mixer, \
              patch.object(Path,'write_text',side_effect=OSError):
@@ -77,8 +106,11 @@ class Entry(unittest.TestCase):
         b.jack=-1
         b.route_key=None
         with patch('display.external',return_value=False),patch.object(h,'read',return_value='4'),patch.object(h,'switch') as sw:
-            for value in (1,1,-1,0,0):b.route(value)
-            self.assertEqual([x.args for x in sw.call_args_list],[('SPK',False),('LINEOUT',True),('LINEOUT',True),('SPK',True)])
+            for value in (1,1):b.route(value)
+            with self.assertRaises(OSError): b.route(-1)
+            self.assertIsNone(b.route_key)
+            for value in (0,0):b.route(value)
+            self.assertEqual([x.args for x in sw.call_args_list],[('SPK',False),('LINEOUT',True),('SPK',False),('LINEOUT',True),('SPK',True)])
     def test_muted(self):
         import console
         b=h.Board.__new__(h.Board)
@@ -91,6 +123,49 @@ class Entry(unittest.TestCase):
                 console.click()
                 self.assertFalse(console._effect())
                 player.assert_not_called()
+    def test_key_fallback(self):
+        b=h.GameKeys.__new__(h.GameKeys)
+        b.pending_keys={}
+        b.settle=.14
+        values={'openbor_volume':'1','brightness':'5'}
+        with patch.object(h,'read',side_effect=values.get),patch.object(h,'set_volume') as vol,patch.object(h,'set_light') as light:
+            b.reset_levels()
+            b.keys=Mock(side_effect=[[1],[],[-1],[],[2],[]])
+            with patch.object(h.time,'monotonic',side_effect=[0,.2,.5,.7,1.,1.2]):
+                b.dispatch()
+                values['openbor_volume']='2'
+                b.dispatch()
+                vol.assert_not_called()
+                b.dispatch()
+                b.dispatch()
+                vol.assert_called_once_with(-1,playing=True)
+                values['openbor_volume']='3'
+                b.dispatch()
+                values['openbor_volume']='2'
+                b.dispatch()
+                self.assertEqual(vol.call_count,2)
+                light.assert_called_once_with(6)
+
+    def test_playback_probe(self):
+        from probe_session import pcm,check
+        state='state: RUNNING\nowner_pid   : 101\nhw_ptr      : 32\nappl_ptr    : 3104'
+        first=(*pcm(state),'0',0,'off','on')
+        second=(101,15040,'0',0,'off','on')
+        check([first,second])
+        for bad in (first,(102,15040,'0',0,'off','on'),(101,15040,'0',0,'on','on'),
+                    (101,15040,'0',0,'off','off'),(101,15040,'0',5,'off','on')):
+            with self.assertRaises(ValueError): check([first,bad])
+
+    def test_silent_playback_clock(self):
+        for jack in (-1,0,1):
+            with patch.object(h,'switch') as sw,patch.object(h,'mixer',side_effect=['Mono: 21 ','Mono: 0 ']) as m:
+                h.route_outputs(0,jack,True)
+                self.assertEqual([c.args for c in sw.call_args_list],[('SPK',False),('LINEOUT',True)])
+                self.assertEqual(m.call_args.args,('sset','lineout volume','0'))
+        with patch.object(h,'switch') as sw,patch.object(h,'mixer',return_value='Mono: 21 '):
+            with self.assertRaises(OSError): h.route_outputs(0,0,True)
+            sw.assert_called_once_with('SPK',False)
+
     def test_no_repeated_switch_writes(self):
         with patch.object(h,'mixer',return_value='  : values=off') as mixer:
             h.switch('SPK',False)
@@ -114,6 +189,41 @@ class Native(unittest.TestCase):
         self.assertEqual(hashlib.sha256(local).hexdigest(),
                          '2a7d8f240506257dc26f5bf5972309b3e0c725ee666c748480bef7a69e153a80')
         self.assertEqual(s.ASOUND.read_bytes(),raw)
+    def test_existing_save_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dst=root/'Existing saves'
+            target=root/'Game data'
+            dst.mkdir()
+            (dst/'save').write_text('keep')
+            def link(name):
+                return s.subprocess.run(['/bin/bash','-c',s.SAVE_LINK+'\naurora_save_link "$1" "$2"',
+                                         'probe',str(name),str(target)]).returncode
+            self.assertNotEqual(link(dst),0)
+            self.assertEqual((dst/'save').read_text(),'keep')
+            self.assertEqual(link(root/'new'),0)
+            self.assertEqual(link(root/'new'),0)
+            (root/'other').symlink_to(dst)
+            self.assertNotEqual(link(root/'other'),0)
+            self.assertEqual((root/'other').resolve(),dst)
+
+    def test_installed_launchers(self):
+        if not (s.HERE/'db.json').is_file() or not Path(s.RA).is_file():
+            self.skipTest('requires installed catalogue and stock launchers')
+        paths=set(s.FIRMWARE)
+        for root in json.loads((s.HERE/'db.json').read_text('utf8'))[1]:
+            for i,g in enumerate([root]+root['alt']):
+                if g.get('disabled'): continue
+                owner,cwd,cmd=s.plan(g)
+                self.assertEqual(s.selected(root['i'],i),(owner,cwd,cmd))
+                if cmd[0]=='/bin/bash': paths.add(cmd[1])
+        for path in paths:
+            raw=Path(path).read_bytes()
+            adapted=s.patch_script(path,raw)
+            self.assertEqual(s.subprocess.run(['/bin/bash','-n'],input=adapted).returncode,0)
+            self.assertEqual(Path(path).read_bytes(),raw)
+            if path in s.FIRMWARE: self.assertIn(b'aurora_rc',adapted)
+
     def test_battery_and_led(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)):
             b=h.Board(15)
@@ -124,6 +234,22 @@ class Native(unittest.TestCase):
                 b.battery()
                 self.assertEqual(h.read('lowpwr_led'),expected)
             b.close()
+    def test_resume_and_stale_led(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)):
+            b=h.Board(15)
+            (h.POWER/'capacity').write_text('55')
+            (h.POWER/'status').write_text('Discharging')
+            (h.POWER/'lowpwr_led').write_text('1')
+            with patch.object(b,'route') as route:
+                b.sample(force=True)
+                self.assertEqual(h.read('lowpwr_led'),'0')
+                (h.POWER/'capacity').write_text('4')
+                with patch.object(h,'suspend_time',return_value=b.sleep+20):
+                    b.sample()
+                self.assertEqual(route.call_count,2)
+                self.assertEqual(h.read('lowpwr_led'),'1')
+            b.close()
+
     def test_events(self):
         lib=h.Board(15).lib
         r,w=os.pipe2(os.O_NONBLOCK)

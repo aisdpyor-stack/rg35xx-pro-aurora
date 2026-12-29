@@ -458,11 +458,11 @@ def desktop(s):
  try:loop(s,screen,monitor,primary_id)
  finally:monitor.close()
 
-def play(s,monitor):
+def play(s,monitor,board):
  global message
  i=current();g=active(i)
  if g.get('disabled'):message='当前条目已停用，按 B 返回';return
- try:owner,cwd,command=check(g)
+ try:check(g)
  except ValueError:message='请检查启动类型和系统键配置';return
  except (OSError,AssertionError):message='启动文件缺失，请返回原厂菜单';return
  before=dict(prefs)
@@ -471,11 +471,12 @@ def play(s,monitor):
  except OSError:
   prefs.clear();prefs.update(before);message='无法保存位置，请检查存储卡';return
  console.finish_click()
+ if board:board.close()
  monitor.close()
  if live_screen:live_screen.close()
  panel_ui.worker.cancel_scan()
  s.SDL_Quit()
- os.execv(sys.executable,[sys.executable,'-B',str(Path(__file__).resolve().with_name('session.py')),str(i),owner,cwd,str(prefs.get('low_battery',15)),*command])
+ os.execv(sys.executable,[sys.executable,'-B',str(Path(__file__).resolve().with_name('session.py')),str(i),str(([db[i]]+db[i]['alt']).index(g)),str(prefs.get('low_battery',15))])
 
 def loop(s,screen,monitor,primary):
  sampler=Job()
@@ -509,7 +510,7 @@ def _loop(s,screen,monitor,primary,sampler,board):
       hardware.set_light(idx)
       panel_ui.level=idx
       dirty=True
-    sample_result,level=board.poll(allow,prefs.get('low_battery',15))
+    sample_result,level=board.poll(allow,prefs.get('low_battery',15),event=='wake')
     if isinstance(level,Exception) or isinstance(sample_result,Exception):raise OSError()
     if level is not None:
      status=(*status[:2],level,*status[3:]);dirty=True
@@ -624,8 +625,7 @@ def _loop(s,screen,monitor,primary,sampler,board):
   frontend(s,primary,before,idle)
   if not pending:return
   pending=None
-  if board:board.close()
-  play(s,monitor)
+  play(s,monitor,board)
   screen.show()
 
 if __name__=='__main__':
