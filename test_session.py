@@ -137,11 +137,14 @@ class Entry(unittest.TestCase):
                 b.dispatch()
                 vol.assert_not_called()
                 b.dispatch()
+                def apply(delta,playing,target):values['openbor_volume']=str(target)
+                vol.side_effect=apply
                 b.dispatch()
-                vol.assert_called_once_with(-1,playing=True)
-                values['openbor_volume']='3'
-                b.dispatch()
+                vol.assert_called_once_with(-1,playing=True,target=1)
+                vol.side_effect=None
                 values['openbor_volume']='2'
+                b.dispatch()
+                values['openbor_volume']='1'
                 b.dispatch()
                 self.assertEqual(vol.call_count,2)
                 light.assert_called_once_with(6)
@@ -154,12 +157,70 @@ class Entry(unittest.TestCase):
                     ('closed','0',0,'on','off'),('closed','0',5,'off','off')]:
             with self.assertRaises(ValueError): check([quiet,bad])
 
-    def test_game_mute_latch(self):
-        with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)),patch('display.external',return_value=False),patch.object(h,'mixer',return_value='Mono: 0 '),patch.object(h,'switch') as sw:
+    def test_game_volume_transactions(self):
+        # Use real file I/O and the actual game dispatcher. Never use /sys or ALSA.
+        with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)),patch('display.external',return_value=False),patch.object(h,'mixer',side_effect=lambda op,name,*args:'Mono: '+(args[0] if args else '0')+' '),patch.object(h,'switch') as sw,patch.object(h.time,'monotonic',return_value=0) as tick:
             b=h.GameKeys.__new__(h.GameKeys)
             b.gate=Path(tmp)/'allow'
             b.muted=b.playing=True
-            b.unmute_until=0
+            b.settle=.14
+            b.pending_keys={}
+            b.route_key=None
+            b.lib=Mock()
+            b.led=b.pending=b.fd=None
+            b.audio=b.sampler=Mock(busy=False)
+            vol=Path(tmp)/'openbor_volume'
+            vol.write_text('0')
+            (Path(tmp)/'brightness').write_text('3')
+            b.reset_levels()
+            b.route(0)
+            def press(t,*events):
+                tick.return_value=t
+                b.keys=lambda allow:list(events)
+                b.dispatch()
+            press(0,1)
+            press(.16)
+            self.assertEqual(vol.read_text(),'1')
+            tick.return_value=1.2
+            b.route(0)
+            self.assertEqual(vol.read_text(),'1','a late poll cancelled the physical volume key')
+            self.assertTrue(b.gate.exists())
+            press(2,1,1,1,-1)
+            press(2.2)
+            b.route(0)
+            self.assertEqual(vol.read_text(),'3')
+            press(3,-1,-1,-1)
+            vol.write_text('0')
+            press(3.2)
+            b.route(0)
+            self.assertFalse(b.gate.exists())
+            sw.reset_mock()
+            press(4,1,-1)
+            vol.write_text('1')
+            b.route(0)
+            press(4.3)
+            b.route(0)
+            self.assertEqual(vol.read_text(),'0')
+            self.assertFalse(any(c.args[1] for c in sw.call_args_list))
+            press(5,1)
+            vol.write_text('1')
+            press(6)
+            b.route(0)
+            self.assertEqual(vol.read_text(),'1')
+            self.assertTrue(b.gate.exists())
+            sw.reset_mock()
+            b.close()
+            self.assertEqual(vol.read_text(),'1')
+            self.assertFalse(b.gate.exists())
+            self.assertFalse(sw.called)
+
+    def test_game_mute_latch(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(h,'POWER',Path(tmp)),patch('display.external',return_value=False),patch.object(h,'mixer',side_effect=lambda op,name,*args:'Mono: '+(args[0] if args else '0')+' '),patch.object(h,'switch') as sw:
+            b=h.GameKeys.__new__(h.GameKeys)
+            b.gate=Path(tmp)/'allow'
+            b.muted=b.playing=True
+            b.pending_keys={}
+            b.last={1:'0'}
             b.route_key=None
             vol=Path(tmp)/'openbor_volume'
             for jack in [0,1,-1,0]:
@@ -168,8 +229,10 @@ class Entry(unittest.TestCase):
                 self.assertEqual(vol.read_text(),'0')
                 self.assertFalse(b.gate.exists())
             self.assertFalse(any(c.args[1] for c in sw.call_args_list))
-            b.unmute_until=float('inf')
+            b.pending_keys[1]='0',1,0
             vol.write_text('1')
+            b.commit_volume()
+            b.pending_keys.clear()
             b.route(0)
             self.assertTrue(b.gate.exists())
             vol.write_text('0')
@@ -186,6 +249,13 @@ class Entry(unittest.TestCase):
         with patch.object(h,'switch') as sw,patch.object(h,'mixer',return_value='Mono: 21 '):
             with self.assertRaises(OSError): h.route_outputs(0,0,True)
             self.assertFalse(any(c.args[1] for c in sw.call_args_list))
+
+    def test_no_repeated_gain_writes(self):
+        with patch.object(h,'mixer',return_value='Mono: 21 [68%]') as mix:
+            h.ensure_gain(5)
+            mix.assert_called_once_with('sget','lineout volume')
+        with patch.object(h,'mixer',return_value='Mono: 21 [68%]'):
+            with self.assertRaises(OSError):h.ensure_gain(1)
 
     def test_no_repeated_switch_writes(self):
         with patch.object(h,'mixer',return_value='  : values=off') as mixer:

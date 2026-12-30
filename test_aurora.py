@@ -84,10 +84,10 @@ def main():
                            ("23:59", "down", 0, 12, "Discharging"),
                            ("--:--", "", None, None, "")]:
                 ui.status = sample
-                for tab in range(5):
+                for tab in range(len(ui.tabs)):
                     ui.tab = tab
                     assert ui.draw().size == (640, 480)
-            print("PASS: 15 status/tab renders using temporary artwork")
+            print("PASS: 12 status/tab renders using temporary artwork")
             import display, settings, wireless, time
             ui.tab = ui.pos = 0
             ui.mode = ""

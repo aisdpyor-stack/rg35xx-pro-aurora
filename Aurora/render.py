@@ -1,4 +1,4 @@
-"""Keep the five tab landing frames resident on the SDL renderer."""
+"""Keep the tab landing frames resident on the SDL renderer."""
 import time,os,stat
 from pipeline import Pipeline
 from mustard_core import lib
@@ -59,7 +59,7 @@ class Renderer:
 
     def prepare(self):
         u=self.u
-        return [i for i in (1,4,0,3,2) if i not in self.cache]
+        return [i for i in (1,3,0,2) if i not in self.cache]
 
     def invalidate(self):
         self.headers.clear()
@@ -105,7 +105,7 @@ class Renderer:
         saved=u.tab,u.pos,u.mode,u.cursor,u.chars
         try:
             u.tab=self.pending.pop(0)
-            u.mode='keys' if u.tab==4 else ''
+            u.mode='keys' if u.tab==3 else ''
             u.cursor=u.pos=0
             u.chars=False
             self.landing(u.tab)
@@ -116,7 +116,7 @@ class Renderer:
         if initial:
             self.invalidate()
         canonical=(not u.pos and not u.message and not u.platform_filter and not u.genre_filter
-                   and (u.mode=='' if u.tab!=4 else u.mode=='keys' and not u.chars and not u.cursor))
+                   and (u.mode=='' if u.tab!=3 else u.mode=='keys' and not u.chars and not u.cursor))
         if canonical:self.tex=self.landing(u.tab)
         else:
             self.tex=self.scratch

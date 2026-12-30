@@ -30,7 +30,7 @@ if '--check' in sys.argv:
  for g in allg:check(g)
  print('paths',len(allg),'unique',len(set(g['p'] for g in allg)),'featured',len(order))
  sys.exit()
-tabs=['精选','游戏库','收藏','最近','搜索']
+tabs=['收藏精选','游戏库','最近','搜索']
 systems={
  'GBA':'任天堂掌机 GBA','FC':'红白机 FC','SFC':'超级任天堂','NDS':'任天堂双屏','PS':'索尼初代 PS','PSP':'索尼掌机 PSP',
  'GB':'黑白掌机 GB','GBC':'彩色掌机 GBC','N64':'任天堂 64','MD':'世嘉五代','MSX':'家用电脑 MSX',
@@ -38,7 +38,21 @@ systems={
  'FBNEO':'街机','NEOGEO':'街机','MAME':'街机','VARCADE':'街机'}
 platforms=['全部平台','街机']+list(dict.fromkeys(t for t in systems.values() if t!='街机'))
 genres=['全部类型']+sorted(set(x['g'] for v in rows for x in [v]+v['alt']))
-tab,pos,_,_,query=prefs.get('last',[0,0,0,0,''])
+def shelf():
+ return list(dict.fromkeys([*fav,*order]))
+def restore_position(last):
+ # Keep the on-card tab numbers compatible with older desktops.
+ section,index,_,_,text=last
+ if section in (0,2):
+  source=fav if section==2 else order
+  return 0,shelf().index(source[index]) if 0<=index<len(source) else 0,text
+ return (1 if section==1 else section-1),index,text
+def position(i):
+ if tab==0:
+  section,index=(2,fav.index(i)) if i in fav else (0,order.index(i))
+ else:section,index=(1 if tab==1 else tab+1),pos
+ return [section,index,0,0,query]
+tab,pos,query=restore_position(prefs.get('last',[2,0,0,0,'']))
 platform_filter,genre_filter=[set(x) for x in prefs.get('filters',[[],[]])] if tab==1 else (set(),set())
 platform_filter.intersection_update(platforms[1:]);genre_filter.intersection_update(genres[1:])
 def matches(x):
@@ -65,9 +79,8 @@ def keyboard():
  options=''.join(dict.fromkeys(ch for i in catalogue.search(query) for ch in db[i]['t'] if '一'<=ch<='鿿'))
  return options or '无'
 def items():
- if tab==0:return order
- if tab==2:return fav
- if tab==3:return recent
+ if tab==0:return shelf()
+ if tab==2:return recent
  if tab==1:
   selected_systems=frozenset(k for k,v in systems.items() if v in platform_filter)
   return list(catalogue.select(selected_systems,frozenset(genre_filter)))
@@ -211,7 +224,7 @@ def icon(kind,color):
   else:
    for r in (23,39):p.arc((47-r,48-r,47+r,48+r),313,407,fill=color,width=8)
  return im.resize((24,24),Image.Resampling.LANCZOS if hasattr(Image,'Resampling') else 1)
-tab_boxes=flow(len(tabs),len(tabs),0,28,8,widths=(46,74,46,46,46))
+tab_boxes=flow(len(tabs),len(tabs),0,28,12,widths=(92,70,46,46))
 status_boxes=flow(6,6,0,24,0,widths=(91,31,25,29,56,33))
 clock_x,wifi_x,audio_x,volume_x,percent_x,battery_x=(355+r[0] for r in status_boxes)
 network_rect=(wifi_x,20,24,24)
@@ -245,6 +258,16 @@ def draw():
  global canvas,d
  if not painter:canvas=base.copy();d=ImageDraw.Draw(canvas)
  else:canvas=d=None
+ if message:
+  # Render a standalone page so no game title or old cover can show through.
+  rect(0,0,640,480,bg)
+  if message.startswith('正在启动   '):
+   tx(320,196,'正在启动',22,mint,'m')
+   rect(291,225,58,3,mint,1)
+   title=message.split('   ',1)[1]
+   for j,line in enumerate(wraptext(title,556,28,2)):tx(320,265+j*38,line,28,fg,'m',556)
+  else:tx(320,240,message,23,mint,'m',572)
+  return canvas
  a=items();i=current()
  header()
  foot='L/R 切换    Y 收藏    X 详情    A 启动    START 系统设置'
@@ -295,20 +318,21 @@ def draw():
   else:tx(302,159,t,37,fg,width=309)
   lines(g['d'],304,219,21,3,300)
   rect(304,301,149,42,mint,21);tx(378,322,'A  开始游戏',20,bg,'m')
-  start=min(max(0,pos-3),8)
-  for (x,y,w,h),v in zip(flow(7,7,64,64,22),a[start:start+7]):cover(v,62+x,390+y,w,v==i)
+  foot='左右浏览   Y '+('取消收藏' if i in fav else '收藏')+'   X 详情   A 启动   START 设置'
+  start=max(0,min(pos-3,len(a)-7))
+  for (x,y,w,h),v in zip(flow(7,7,64,64,22),a[start:start+7]):cover(selected(v)['i'],62+x,390+y,w,v==i,v)
  elif not a:
   if tab==1:filterbar()
-  tx(320,220,['','没有符合筛选的游戏','按 Y 收藏喜欢的游戏','启动游戏后会在这里显示','没有匹配结果'][tab],24,mint,'m')
+  tx(320,220,['还没有游戏','没有符合筛选的游戏','启动游戏后会在这里显示','没有匹配结果'][tab],24,mint,'m')
   tx(320,267,'按 SELECT 调整条件，或用 L / R 切换',19,muted,'m')
  else:
   g=active(i)
   if tab==1:filterbar()
   else:
-   tx(24,87,'搜索  '+query if tab==4 else tabs[tab],18,mint,width=255)
+   tx(24,87,'搜索  '+query if tab==3 else tabs[tab],18,mint,width=255)
    tx(616,87,db[i]['t']+'   '+g['k'],19,fg,'r',322)
   start=pos//8*8
-  if prefs.get('list') or tab==4:
+  if prefs.get('list') or tab==3:
    cover(g['i'],487,249,240,base_id=i)
    for j,v in enumerate(a[start:start+8]):
     y=126+flow(8,1,317,36,0,3)[j][1]
@@ -322,13 +346,12 @@ def draw():
   if tab==1:
    foot='';tx(114,457,db[i]['t'],18,fg,width=208)
    tx(616,457,('B 清空    ' if platform_filter or genre_filter else '')+'Y 收藏   X 详情   A 启动   START 设置',17,muted,'r',288)
-  else:foot=('SELECT 搜索     ' if tab==4 else '')+'L2/R2 翻页   Y 收藏   X 详情   A 启动   START 设置'
+  else:foot=('SELECT 搜索     ' if tab==3 else '')+'L2/R2 翻页   Y 收藏   X 详情   A 启动   START 设置'
  rect(24,436,592,1,'#345060');
  if not mode:
   tx(24,457,('%02d / %02d'%(pos+1,len(a))) if a else '0',17,mint,width=81)
   if foot:tx(616,457,foot,18,muted,'r',500)
  elif foot:tx(320,457,foot,18,muted,'m',598)
- if message:rect(55,190,530,90,bg,15);tx(320,235,message,24,mint,'m',490)
  return canvas
 def key(k):
  global message
@@ -351,7 +374,7 @@ def apply_key(k):
   return action
  if k in ('l','r'):
   tab=navigate(tab,len(tabs),-1 if k=='l' else 1)
-  mode='keys' if tab==4 else ''
+  mode='keys' if tab==3 else ''
   cursor=pos=0;reset_filters();chars=False
   return
  i=current()
@@ -398,20 +421,29 @@ def apply_key(k):
  if tab==1 and k=='b' and (platform_filter or genre_filter):reset_filters();pos=0;return
  if k=='a' and i is not None:return 'play'
  if k=='y' and i is not None:
-  if i in fav:fav.remove(i)
-  else:fav.insert(0,i)
-  if tab==2:mode=''
+  adding=i not in fav
+  if adding:
+   version=active(i)
+   fav.insert(0,i)
+   if version!=selected(i):prefs['v'+str(i)]=([db[i]]+db[i]['alt']).index(version)
+  else:fav.remove(i)
   save()
+  if adding:
+   tab=pos=0;mode='';reset_filters()
+  elif tab==0:
+   a=shelf()
+   if i in a:pos=a.index(i)
+   else:pos=min(pos,max(0,len(a)-1));mode=''
  elif k=='x' and i is not None:mode='detail'
  elif k=='start':mode='settings';panel_ui.open()
  elif k=='select':
-  if tab in (1,4):mode='keys' if tab==4 else 'filter';cursor=0
+  if tab in (1,3):mode='keys' if tab==3 else 'filter';cursor=0
   else:tab=1;pos=0;mode='filter';cursor=0
  elif k=='b':
   if k=='b' and tab==0:mode='settings';panel_ui.open(True);return
   tab=pos=0;reset_filters()
  else:
-  step=1 if tab in (0,4) or prefs.get('list') else 4
+  step=1 if tab in (0,3) or prefs.get('list') else 4
   if k in ('up','down'):pos=lib.row(pos,len(items()),step,k=='down')
   else:pos=lib.wrap(pos+dict(left=-1,right=1,l2=-8,r2=8).get(k,0),len(items()))
 live_screen=None
@@ -466,7 +498,7 @@ def play(s,monitor,board):
  except ValueError:message='请检查启动类型和系统键配置';return
  except (OSError,AssertionError):message='启动文件缺失，请返回原厂菜单';return
  before=dict(prefs)
- prefs['last']=[tab,pos,0,0,query];prefs['filters']=[sorted(platform_filter),sorted(genre_filter)]
+ prefs['last']=position(i);prefs['filters']=[sorted(platform_filter),sorted(genre_filter)]
  try:save()
  except OSError:
   prefs.clear();prefs.update(before);message='无法保存位置，请检查存储卡';return
@@ -570,7 +602,7 @@ def _loop(s,screen,monitor,primary,sampler,board):
     message='';dirty=True;break
    if k=='a' and len(actions)>1:break
    if isinstance(k,tuple):
-    if mode=='keys' and tab==4:
+    if mode=='keys' and tab==3:
      query=edit(query,k[1],18);cursor=pos=0;screen.invalidate();dirty=True
     continue
    if k in ('prev','next'):
@@ -608,7 +640,7 @@ def _loop(s,screen,monitor,primary,sampler,board):
    if action=='play':
     message='正在启动   '+db[current()]['t']
     lib.cancel_input();pending=time.monotonic()+2;break
-   if oldpage!=(mode,panel_ui.page) and k not in ('l','r'):
+   if k=='y' or oldpage!=(mode,panel_ui.page) and k not in ('l','r'):
     lib.cancel_input()
     break
   if monitor.level is not None:return

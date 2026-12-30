@@ -6,15 +6,16 @@ assert len(u.db)==398 and len(u.order)==len(set(u.order))==15
 assert len(u.platforms)==16 and len(u.genres)==10
 for i in range(15):
  assert u.key('a')=='play';u.draw();u.key('right')
-for direction,target in [('l',3),('r',0)]:
+for direction,target in [('l',2),('r',0)]:
  for han in (False,True):
   for query in ('','XY15','星野','0000000000'):
    u.tab=0;u.key('l');u.query=query
    if han:u.key('select')
    u.key('l2');u.key('r2');u.draw()
    u.key(direction);assert u.mode=='' and u.tab==target
-u.query='';u.tab=0;u.key('r');u.key('y');assert 0 in u.fav;u.key('r');assert u.current()==0;u.key('y');assert not u.items()
-u.key('r');u.key('r');assert u.mode=='keys'
+u.query='';u.tab=0;u.key('r');u.key('y');assert u.fav==[0] and u.tab==0 and u.current()==0
+u.key('y');assert not u.fav and u.items()==u.order
+u.key('l');assert u.mode=='keys'
 for k in 'XY15':u.cursor=u.keys.index(k);u.key('a')
 u.key('b');assert u.current()==329
 for q in ['星野','xingye','xyth','xy15']:

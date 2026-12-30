@@ -33,24 +33,28 @@ def switch(name,on):
     if 'values='+target not in mixer('cset',control,'1' if on else '0'):
         raise OSError('audio switch failed')
 
+def ensure_gain(level):
+    target=str(VOLUME[level])
+    expected='Mono: '+target+' '
+    if expected not in mixer('sget','lineout volume'):
+        if expected not in mixer('sset','lineout volume',target):
+            raise OSError('gain readback')
+
 def route_outputs(level,jack,playing=False):
     # Mute the amplifier first. Never open it with an unknown jack or a zero gain.
     if not level:
         try: switch('SPK',False)
         finally: switch('LINEOUT',False)
     elif jack!=0: switch('SPK',False)
-    if playing and not level:
-        if 'Mono: 0 ' not in mixer('sget','lineout volume'):
-            if 'Mono: 0 ' not in mixer('sset','lineout volume','0'):
-                raise OSError('zero gain unavailable')
+    if playing and not level: ensure_gain(0)
     if level: switch('LINEOUT',True)
     if level and jack==0: switch('SPK',True)
 
-def set_volume(delta,playing=False):
+def set_volume(delta,playing=False,*,target=None):
     with audio_lock:
         old=read('openbor_volume')
         if not old.isdecimal() or int(old)>=len(VOLUME): raise OSError('bad volume')
-        level=min(len(VOLUME)-1,max(0,int(old)+delta))
+        level=min(len(VOLUME)-1,max(0,int(old)+delta if target is None else target))
         if level==int(old): return level
         if level==0: switch("SPK",False)
         try:
@@ -114,10 +118,10 @@ class Board:
                     if not self.gate.exists(): self.gate.touch(mode=0o644)
                 else: self.gate.unlink(missing_ok=True)
 
-    def apply_route(self,jack):
+    def apply_route(self,jack,raw=None):
         import display
         with audio_lock:
-            raw=read('openbor_volume')
+            if raw is None: raw=read('openbor_volume')
             if not raw.isdecimal() or int(raw)>=len(VOLUME):
                 self.route_key=None
                 route_outputs(0,-1,self.playing)
@@ -135,7 +139,7 @@ class Board:
             key=(jack,level)
             if key==self.route_key and time.monotonic()<self.verify_after: return
             if level and ((self.playing and key!=self.route_key) or (self.route_key and not self.route_key[1])):
-                mixer('sset','lineout volume',str(VOLUME[level]))
+                ensure_gain(level)
             self.route_key=None
             route_outputs(level,jack,self.playing)
             self.route_key=key
@@ -242,7 +246,6 @@ class GameKeys(Desktop):
     def __init__(self,limit):
         super().__init__(limit)
         self.playing=True
-        self.unmute_until=0
         self.muted=not audible()
         self.settle=.14
         self.pending_keys={}
@@ -251,26 +254,41 @@ class GameKeys(Desktop):
     def reset_levels(self):
         self.pending_keys.clear()
         self.chord=None
-        self.last={1:read('openbor_volume'),2:read('brightness')}
+        self.last={1:'0' if getattr(self,'muted',False) else read('openbor_volume'),2:read('brightness')}
 
     def apply_route(self,jack):
-        # A vendor helper writing a non-zero level during startup or a chord
-        # cannot undo a mute. Allow the transition only after a volume-up.
         raw=read('openbor_volume')
         if self.muted and raw.isdecimal() and int(raw)>0:
-            if time.monotonic()>self.unmute_until:
-                self.route_key=None
-                route_outputs(0,-1,True)
-                (POWER/'openbor_volume').write_text('0')
-            else: self.muted=False
-        if raw=='0' and not self.muted:
-            self.muted=True
-            self.unmute_until=0
-        super().apply_route(jack)
+            # The stock controller can write before the observer. Do not open
+            # either output until the whole input batch has been committed.
+            if 1 in self.pending_keys and self.route_key and self.route_key[1]==0:
+                return
+            self.route_key=None
+            route_outputs(0,-1,True)
+            (POWER/'openbor_volume').write_text('0')
+            raw='0'
+        super().apply_route(jack,raw)
+        if self.route_key and 1 not in self.pending_keys:
+            self.last[1]=str(self.route_key[1])
+            self.muted=self.route_key[1]==0
+
+    def commit_volume(self):
+        old,target,_=self.pending_keys[1]
+        current=read('openbor_volume')
+        if current!=str(target):
+            set_volume(target-int(old),playing=True,target=target)
+        if read('openbor_volume')!=str(target):
+            raise OSError('game volume readback')
+        self.last[1]=str(target)
+        self.muted=not target
+        self.verify_after=0
+        self.next_check=0
 
     def close(self):
         try:
-            if self.muted and audible() and time.monotonic()>self.unmute_until:
+            if 1 in self.pending_keys:
+                self.commit_volume()
+            if self.muted and audible():
                 set_volume(-len(VOLUME),playing=True)
         finally:
             super().close()
@@ -291,10 +309,12 @@ class GameKeys(Desktop):
             if not old.isdecimal(): continue
             delta=1 if code>0 else -1
             if kind==1:
-                self.unmute_until=now+.75 if delta>0 else 0
                 self.chord=None
-            if kind==2 and 1 not in self.pending_keys:
-                self.unmute_until=0
+                origin,target,due=self.pending_keys.get(1,(old,int(old),now+self.settle))
+                target=max(0,min(len(VOLUME)-1,target+delta))
+                self.pending_keys[1]=origin,target,due
+                continue
+            if 1 not in self.pending_keys:
                 self.chord=delta,now+.65
                 # PPSSPP may also consume Menu+Volume as a plain volume event.
                 # Undo only the conflicting step observed in the same direction.
@@ -306,11 +326,12 @@ class GameKeys(Desktop):
             else: self.chord=None
         for kind,(old,delta,due) in list(self.pending_keys.items()):
             if now<due: continue
+            if kind==1:
+                try:self.commit_volume()
+                finally:del self.pending_keys[1]
+                continue
             del self.pending_keys[kind]
-            field='openbor_volume' if kind==1 else 'brightness'
-            value=read(field)
-            if value==old:
-                if kind==1: set_volume(delta,playing=True)
-                else: set_light(max(0,min(len(LIGHT)-1,int(old)+delta)))
-            self.last[kind]=read(field)
+            if read('brightness')==old:
+                set_light(max(0,min(len(LIGHT)-1,int(old)+delta)))
+            self.last[kind]=read('brightness')
             self.next_check=0

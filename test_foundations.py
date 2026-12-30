@@ -20,6 +20,48 @@ def verify(u):
             background.paste(sprite,(0,0),sprite)
             if sprite is original:expected=background.tobytes()
             else:assert sprite.size==original.size and background.tobytes()==expected
+    assert len(u.tabs)==4 and u.tabs[0]=='收藏精选'
+    old=(u.tab,u.pos,u.mode,u.query,u.message,u.fav[:],u.recent[:],u.prefs.copy())
+    try:
+        extras=[i for i in u.db if i not in u.order][:32]
+        u.fav[:]=extras+[u.order[0]]
+        u.tab=u.pos=0
+        u.mode=u.query=u.message=''
+        assert u.items()==extras+u.order
+        assert u.restore_position([2,8,0,0,''])==(0,8,'')
+        assert u.restore_position([0,3,0,0,''])==(0,len(extras)+3,'')
+        assert u.restore_position([3,0,0,0,''])==(2,0,'')
+        assert u.restore_position([4,2,0,0,'词'])==(3,2,'词')
+        for j,i in enumerate(u.items()):
+            u.pos=j
+            assert u.restore_position(u.position(i))==(0,j,'')
+            u.cover_sink=[]
+            u.draw()
+            assert u.cover_sink[0][-1]==i and [r[-1] for r in u.cover_sink if r[4]]==[i]
+        u.cover_sink=None
+        u.message='正在启动   '+('测试游戏标题'*5)
+        with patch.object(u,'cover',side_effect=AssertionError('stale artwork')),patch.object(u,'tx',wraps=u.tx) as draw:
+            u.draw()
+            assert [call.args[1] for call in draw.call_args_list]==[196,265,303]
+        u.message=''
+        u.pos=len(extras)
+        with patch.object(u,'save'):
+            u.key('y')
+            assert u.current()==u.order[0] and u.current() not in u.fav
+            u.pos=0;u.key('x');u.key('y')
+            assert not u.mode and u.current()==extras[1]
+            u.recent[:]=[extras[0]]
+            u.tab=2;u.pos=0;u.key('x');u.key('y')
+            assert not u.mode and u.tab==u.pos==0 and u.current()==extras[0]
+            assert u.key('a')=='play'
+        u.tab=1;u.pos=u.items().index(u.order[0])
+        with patch.object(u,'save',side_effect=OSError()),patch.object(u.preferences,'load',return_value={'fav':u.fav[:],'recent':[]}):
+            u.key('y')
+            assert u.tab==1 and u.order[0] not in u.fav and u.message
+    finally:
+        u.tab,u.pos,u.mode,u.query,u.message,u.fav[:],u.recent[:],before=old
+        u.prefs.clear();u.prefs.update(before);u.cover_sink=None
+    print('PASS: one shelf, legacy positions, live covers, launch isolation and save failure')
     # Only use temporary art in the isolated suite.
     sample=Path('art/900000.jpg')
     assert not sample.exists()
@@ -244,7 +286,7 @@ def exercise_sdl(u):
     screen=render.Renderer(u,s,ren)
     screen.show(initial=True)
     while screen.pending:screen.preload()
-    assert len(screen.cache)==5
+    assert len(screen.cache)==len(u.tabs)
     u.status=('下午12:59','up',99,100,'Charging')
     with patch.object(u,'draw',side_effect=AssertionError('full redraw')):
         screen.show()
@@ -267,7 +309,7 @@ def exercise_sdl(u):
                 original(x,y,t,n,c,align,width)
             with patch.object(u,'tx',capture):u.header()
             assert all(a[1]<=b[0] for a,b in zip(boxes,boxes[1:])),boxes
-            assert boxes[5][0]>350 and boxes[5][1]<446
+            assert boxes[len(u.tabs)][0]>350 and boxes[len(u.tabs)][1]<446
             assert boxes[-2][1]+8<=boxes[-1][0] and boxes[-1][1]<587
     for group,(_,items) in enumerate(u.console.GROUPS):
         u.mode='settings';u.panel_ui.group=group
@@ -313,7 +355,7 @@ def exercise_sdl(u):
         if still:assert not frames
         assert lib.metric(0,0)>=len(pattern)
         print('mux_input_task loop/input/idle p95 (ms)',*[round(lib.metric(stage,2),3) for stage in (0,1,10)])
-        assert len(lat)==len(pattern) and u.tab==(initial+sum(1 if k==5 else -1 for k in pattern))%5
+        assert len(lat)==len(pattern) and u.tab==(initial+sum(1 if k==5 else -1 for k in pattern))%len(u.tabs)
         print('SDL dummy (ms)',interval,still,'n',len(lat),'median/p95/max',
               *(round(x,3) for x in (statistics.median(lat),sorted(lat)[int(.95*(len(lat)-1))],max(lat))),'extra frames',len(frames))
     measure([5,4]*10,.09,False)
@@ -378,7 +420,7 @@ def exercise_sdl(u):
             if fallback:lib.stop_gpu();r.pipe.gpu=0
             else:
                 with patch.object(u,'glyph',side_effect=AssertionError('Pillow text on GPU path')):
-                    for m,t in (('',0),('',1),('settings',1),('filter',1),('keys',4),('detail',0)):
+                    for m,t in (('',0),('',1),('settings',1),('filter',1),('keys',3),('detail',0)):
                         u.tab=t;u.mode=m;r.show()
                         assert id(r.tex) in r.pipe.layer.targets
                     u.tab=0;u.mode=''
@@ -399,6 +441,20 @@ def exercise_sdl(u):
                 frame=read_frame()
                 actual=frame[(207*640+151)*4:(207*640+151)*4+3]
                 assert max(abs(a-b) for a,b in zip(actual,bytes.fromhex('345060')))<=3,(actual,fallback)
+                u.message='正在启动   加载画面检查'
+                try:
+                    r.show()
+                    assert not r.pipe.active
+                    loading=read_frame()
+                    # No old title, footer or cover strip behind the two lines.
+                    for y in (85,115,155,320,390,457):
+                        row=loading[y*2560:(y+1)*2560]
+                        assert row==row[:4]*640,(fallback,y)
+                    assert loading!=frame
+                finally:
+                    u.message=''
+                r.show()
+                assert r.pipe.active
                 r.pipe.active=[(900001,152,201,105,False,u.order[0])]
                 r.pipe.schedule()
                 for _ in range(200):
@@ -416,7 +472,7 @@ def exercise_loop(u,s,screen,push,button):
     """Real SDL queue, controlled power transitions. Never invoke a game or OS action."""
     import display
     class Done(Exception):pass
-    u.tab=4;u.mode='keys';u.query='';u.pos=u.cursor=0
+    u.tab=3;u.mode='keys';u.query='';u.pos=u.cursor=0
     s.SDL_FlushEvents(s.SDL_FIRSTEVENT,s.SDL_LASTEVENT)
     with patch.object(display,'power_device',return_value=None):
         monitor=display.Display()
@@ -448,7 +504,7 @@ def exercise_loop(u,s,screen,push,button):
             e=s.SDL_Event();e.type=s.SDL_JOYHATMOTION;e.jhat.which=4;e.jhat.hat=0;e.jhat.value=8
             push(e)
         if n==9:
-            assert (u.mode,u.query,u.cursor,u.tab)==('keys','',0,4)
+            assert (u.mode,u.query,u.cursor,u.tab)==('keys','',0,3)
             push(button(0,False))
             e=s.SDL_Event();e.type=s.SDL_JOYHATMOTION;e.jhat.which=4;e.jhat.hat=0;e.jhat.value=0
             push(e)

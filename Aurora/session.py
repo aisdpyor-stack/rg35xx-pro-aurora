@@ -510,7 +510,7 @@ def main(argv):
         try:
             changed = hardware.read('openbor_volume')
             if changed!=volume and changed.isdecimal() and int(changed)<len(hardware.VOLUME):
-                hardware.mixer('sset','lineout volume',str(hardware.VOLUME[int(changed)]))
+                hardware.ensure_gain(int(changed))
         except OSError: print('Aurora: mixer unavailable',file=sys.stderr)
         try: restore_board(limit)
         except OSError: print('Aurora: hardware recovery pending',file=sys.stderr)

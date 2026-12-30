@@ -4,7 +4,7 @@
 
 ## 运行顺序
 
-1. [ui.py](../Aurora/ui.py) 的精选、游戏库、收藏、最近、搜索及备用版本都走同一条 play 路径。[session.plan](../Aurora/session.py) 在释放显示前检查文件、核心、启动路径和系统键归属。未知移植脚本需要在对应条目设置 `system_keys` 为 `port` 或 `retro`。已识别的冲突会阻止启动。
+1. [ui.py](../Aurora/ui.py) 的收藏精选、游戏库、最近、搜索及备用版本都走同一条 play 路径。[session.plan](../Aurora/session.py) 在释放显示前检查文件、核心、启动路径和系统键归属。未知移植脚本需要在对应条目设置 `system_keys` 为 `port` 或 `retro`。已识别的冲突会阻止启动。
 2. 等手柄回到中立，保存当前位置，退出 SDL，停止桌面轮询。单个 systemd 临时服务执行游戏。工作目录、动态库路径和启动参数分开传递。设备实测 systemd 249、统一 cgroup、独立挂载命名空间，依赖 systemd-run、pgrep、amixer 和原厂设备节点。其他发行版需要先验证这些依赖。
 3. 原生移植优先使用已就绪的 portsCtrl.dge。NDS 使用 ndsCtrl.dge，保留原厂脚本的自定义控制器初始化顺序。检查进程身份及两个输入设备是否已打开。普通 RetroArch、实际运行 RetroArch 的移植脚本和 PPSSPP 使用各自的输入处理。遇到另一种控制器或与旧脚本批量清理命令冲突的进程，拒绝启动。
 4. 启动器在前台等待。控制器丢失会重查，连续失败会延长重试间隔，保留未保存的游戏。桌面父进程消失、游戏异常或正常退出时，systemd 清理本次服务中的后代进程和私有挂载。复用的外部控制器不属于这个服务。旧脚本内部仍有自己的退出命令。服务隔离不等同于安全沙箱，只能使用可信脚本。
@@ -45,7 +45,15 @@ H700 的线路开关影响音频时钟。实机上关闭 LINEOUT 时，ALSA 可�
 
 [quiet.c](../native/quiet.c) 接入原厂 [ALSA 1.2.6.1 extplug](https://github.com/alsa-project/alsa-lib/blob/v1.2.6.1/src/pcm/pcm_extplug.c) 和 [null](https://github.com/alsa-project/alsa-lib/blob/v1.2.6.1/src/pcm/pcm_null.c) 插件。null 本身没有实时播放时钟，适配层按采样率和帧数计算单调时钟绝对时间。静音时丢弃数据，不打开模拟声卡。公开的 default 和 playback_hp 经 plug 协商格式。音量非零且输出路径就绪时才允许向原有 DAC 路径转发。游戏从静音启动后，观察到单独的音量加按键才能解除静音。固件脚本单独写非零值不能授权开声。配置、许可文件和插件只在游戏挂载空间内生效。显式直开硬件、HDMI 或自行替换 ALSA 配置的程序需单独检查。
 
-从匹配的设备 SDK 准备以下目录。把 /usr/include/alsa 放在 SDK/alsa，把两种 ABI 的 libasound.so.2 实体分别放在 SDK/arm-linux-gnueabihf/libasound.so 和 SDK/aarch64-linux-gnu/libasound.so。仓库不分发设备库。使用 Zig 0.14.1 运行 `python -B build_audio.py SDK --probe`，部署 Aurora/quiet32.so 和 Aurora/quiet64.so。测试时将 SDK/probe32 与 SDK/probe64 放在临时工作目录，赋予执行权限，运行 `bash test_quiet.sh`。脚本见 [native/test_quiet.sh](../native/test_quiet.sh)，先创建独立挂载空间并遮蔽 /dev/snd，再将输出改为 null。只在此环境中测试放行与撤销，不能用用户的游戏做循环开关测试。
+从匹配的设备 SDK 准备以下目录。把 /usr/include/alsa 放在 SDK/alsa，把两种 ABI 的 libasound.so.2 实体分别放在 SDK/arm-linux-gnueabihf/libasound.so 和 SDK/aarch64-linux-gnu/libasound.so。仓库不分发设备库。使用 Zig 0.14.1 运行 `python -B build_audio.py SDK --probe`，部署 Aurora/quiet32.so 和 Aurora/quiet64.so。测试时将 SDK/probe32 与 SDK/probe64 放在临时工作目录，赋予执行权限，运行 `bash test_quiet.sh`。脚本见 [native/test_quiet.sh](../native/test_quiet.sh)，先创建独立挂载空间并遮蔽 /dev/snd，再将输出改为临时文件和 null。只在此环境中测试放行与撤销，不能用用户的游戏做循环开关测试。
+
+### 收藏、启动与音量回归
+
+按 Y 新增收藏后直接显示该游戏的大封面和中文简介。收藏在前，原有精选在后，主条目 ID 相同只显示一次。取消收藏不删除精选。旧偏好的栏目编号继续保留，按来源列表换算光标。启动页从空白画面单独绘制标题，不再合成被遮挡的底页或封面。
+
+旧版把音量加的许可限定为 750 毫秒。临时节点测试中，在 160 毫秒时档位已变为 1，1.2 秒才采样时却被写回零。现在使用原有 muhotkey 按键事件，将同批按键按先后顺序算到目标档位，等原厂控制器处理后读回，只补差异。读回成功后确认静音状态。亮度组合键或脚本单独写档位不能解除静音。退出恢复先比较线路增益，数值一致时不写。
+
+ALSA 插件正常打开和关闭时使用约 8 毫秒的线性过渡。仅在许可仍有效时补尾并等待排空，最多等待 80 毫秒。撤销许可时直接停送。设备忙时最多补试三次，等待分别为 40、80、160 毫秒。配置失败后不再每秒重开，新流或重新授权可重试。独立虚拟机使用 ARM32、ARM64 和文件输出验证，固定值 4096 的测试信号起止均为零，48 kHz、44.1 kHz、22.05 kHz 的最大相邻采样差分别为 11、12、24。此结果不代表实体功放的听感。
 
 ### 可选 FAKE-08
 
